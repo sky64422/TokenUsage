@@ -1,4 +1,3 @@
-//! Window-event hints for the backdrop; WGC frame arrival also notifies here.
 use super::liquid_capture::FrameKey;
 use std::sync::{atomic::{AtomicU64, Ordering}, Mutex, OnceLock};
 use std::time::Instant;

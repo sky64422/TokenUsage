@@ -1,5 +1,3 @@
-//! Token Usage — floating agent usage widget.
-
 pub mod application;
 mod commands;
 pub mod domain;
@@ -45,18 +43,14 @@ pub fn run() {
 
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window_ctl::apply_always_on_top(&window, true);
-                // Floating widget: desktop + tray only, not the taskbar.
                 let _ = window.set_skip_taskbar(true);
-                // Notch geometry is resolved after state registration.
                 let _ = window_ctl::apply_clean_glass_edge(&window);
-                // Frontend shows the window after its first layout.
             }
 
             if let Err(e) = infrastructure::tray::setup_system_tray(app) {
                 eprintln!("system tray setup failed: {e}");
             }
 
-            // Prefer release binary for OS login items (see commands::sync_os_autostart).
             let _ = commands::sync_os_autostart(app.handle(), persisted.settings.autostart);
 
             app.manage(handle_state);

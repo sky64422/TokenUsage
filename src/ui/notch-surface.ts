@@ -13,7 +13,6 @@ export interface SurfaceRequest {
   target: number | null;
 }
 
-/** Serialize native geometry requests and paint only the latest requested surface. */
 export function createNotchSurface(handlers: {
   send: (request: SurfaceRequest) => Promise<NotchLayout>;
   paint: (layout: NotchLayout) => void;

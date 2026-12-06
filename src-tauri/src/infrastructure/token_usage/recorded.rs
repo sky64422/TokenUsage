@@ -1,4 +1,3 @@
-//! Exact usage metadata from provider records; transcript content is never deserialized.
 use crate::domain::token_usage::{retention_start, TokenCounts, TokenLedger};
 use crate::domain::types::ProviderId;
 use chrono::{DateTime, Local};

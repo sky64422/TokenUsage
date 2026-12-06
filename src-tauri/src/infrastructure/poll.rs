@@ -1,5 +1,3 @@
-//! Visible-window refresh loop. Interval is fixed (see RefreshPolicy).
-
 use crate::application::service::AppCore;
 use crate::domain::constants::RefreshPolicy;
 use crate::domain::types::ProviderSnapshot;
@@ -23,7 +21,6 @@ pub fn notify_refresh() {
     }
 }
 
-/// Shared blocking refresh and event delivery for boot, periodic wakeups and showing.
 pub async fn refresh_and_emit(app: &AppHandle, core: Arc<AppCore>) {
     let worker = Arc::clone(&core);
     if let Err(error) = refresh_and_deliver(
@@ -63,7 +60,6 @@ pub fn spawn_refresh_loop(app_handle: AppHandle) {
                     }
                 }
                 _ = notify.notified() => {
-                    // Woken up immediately by background provider fetch completion
                 }
             }
             let Some(state) = app_handle.try_state::<AppHandleState>() else {

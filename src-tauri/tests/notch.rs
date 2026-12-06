@@ -83,7 +83,6 @@ fn edge_anchoring_bottom_taskbar_and_hit_regions() {
     narrow.work = narrow.bounds;
     assert!(calculate_layout(&narrow, &NotchPlacement::default(), 1, true, 200.).is_err());
 
-    // Circular S-curve end hit tests + bridges on all four edges
     let mut full = m.clone(); full.work = full.bounds;
     for scale in SCALES {
         for edge in ALL_EDGES {
@@ -151,7 +150,6 @@ fn changing_detail_preserves_native_canvas_and_notch_position() {
     assert_eq!(calculate_layout(&m, &NotchPlacement::default(), 2, true, 78.).unwrap().detail.unwrap().height, 78.);
     assert_eq!(calculate_layout(&m, &NotchPlacement::default(), 1, true, 700.).unwrap().detail.unwrap().height, 700.);
 
-    // Target centering & downward expansion before upward shift
     let rp = NotchPlacement { edge: NotchEdge::Right, offset: 0.9, monitor_hint: None };
     let ys: Vec<_> = [41., 111., 181., 251.].map(|t| calculate_layout_target(&m, &rp, 4, true, 78., Some(t)).unwrap().detail.unwrap().y).into();
     assert!(ys.windows(2).all(|w| w[0] < w[1]));
@@ -186,7 +184,6 @@ fn drag_transitions_monitor_seams_and_grab_ratio() {
             assert_eq!(d.placement.edge, edge);
         }
 
-        // Fast horizontal seam round-trips
         let mut left = m.clone(); left.name = "left".into(); left.bounds.x = -2560.; left.work.x = -2560.;
         let ll = calculate_layout(&left, &NotchPlacement::default(), 2, false, 200.).unwrap();
         let mut sd = NotchDrag::new(&ll, -36. * scale, 600., 2);
@@ -201,7 +198,6 @@ fn drag_transitions_monitor_seams_and_grab_ratio() {
         }
     }
 
-    // Stacked monitors + grab ratio + zero travel
     let mut m = drag_monitor(1.);
     let mut top = m.clone(); top.name = "top".into(); top.bounds.y = -1440.; top.work.y = -1440.;
     let tl = calculate_layout(&top, &NotchPlacement { edge: NotchEdge::Bottom, ..Default::default() }, 2, false, 200.).unwrap();

@@ -27,7 +27,6 @@ fn quota_environment(entries: impl IntoIterator<Item = (std::ffi::OsString, std:
     block
 }
 
-/// Discover installed official Antigravity CLI (`agy.exe`).
 pub fn find_agy() -> Option<PathBuf> {
     let local = dirs::data_local_dir().map(|d| d.join("agy/bin"));
     let path_dirs = std::env::var_os("PATH")
@@ -36,7 +35,6 @@ pub fn find_agy() -> Option<PathBuf> {
     local.into_iter().chain(path_dirs).map(|d| d.join("agy.exe")).find(|p| p.is_file())
 }
 
-/// Strips ANSI escape sequences (CSI, OSC, 2-char Fe) and normalizes line endings.
 pub(super) fn sanitize_terminal_output(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -88,7 +86,6 @@ fn quote_arg(arg: &str) -> String {
     res
 }
 
-/// Spawns a hidden process in a Windows ConPTY inside a JobObject, draining <=64 KB with timeout.
 #[cfg(windows)]
 pub(super) fn run_cmd_conpty(program: &Path, args: &[&str], cwd: Option<&Path>, timeout: Duration) -> Result<String, String> {
     use std::io::Read;

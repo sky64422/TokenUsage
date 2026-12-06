@@ -1,5 +1,3 @@
-//! Codex / ChatGPT OAuth from `~/.codex/auth.json` (or `CODEX_HOME`).
-
 use crate::infrastructure::providers::paths::codex_home;
 use chrono::Utc;
 use serde::Deserialize;
@@ -18,7 +16,6 @@ pub struct CodexCredentials {
 struct AuthFile {
     #[serde(default)]
     tokens: Option<Tokens>,
-    /// Some layouts nest under other keys; also accept top-level.
     #[serde(default)]
     access_token: Option<String>,
 }
@@ -78,7 +75,6 @@ pub fn needs_refresh(creds: &CodexCredentials, skew: chrono::Duration) -> bool {
     }
 }
 
-/// Persist refreshed ChatGPT OAuth tokens into `auth.json` (atomic best-effort).
 pub fn write_refreshed(
     path: &Path,
     access_token: &str,

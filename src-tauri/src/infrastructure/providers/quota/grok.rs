@@ -1,5 +1,3 @@
-//! Grok Build subscription credits via CLI chat proxy billing API.
-
 use crate::domain::types::{ProviderId, ProviderSnapshot, SnapshotStatus, WindowKind};
 use crate::infrastructure::providers::credentials::grok as grok_creds;
 use chrono::{Duration, Utc};
@@ -83,7 +81,6 @@ pub fn fetch() -> Result<ProviderSnapshot, String> {
     parse_billing_json(&grok_fetch::get_billing_json(&creds.access_token, creds.user_id.as_deref())?)
 }
 
-/// Pure parse of CLI proxy billing JSON (unit-tested).
 pub fn parse_billing_json(raw: &str) -> Result<ProviderSnapshot, String> {
     let resp: BillingConfigResponse = serde_json::from_str(raw).map_err(|e| format!("grok billing parse: {e}"))?;
     let mut windows = Vec::new();

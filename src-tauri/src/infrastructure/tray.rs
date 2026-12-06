@@ -1,5 +1,3 @@
-//! Tray-only presence for a desktop widget (no taskbar button).
-
 use crate::commands;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};

@@ -1,5 +1,3 @@
-//! Claude Code subscription rate limits via `GET /api/oauth/usage`.
-
 use crate::domain::types::{ProviderId, ProviderSnapshot, UsageWindow, WindowKind};
 use crate::infrastructure::providers::credentials::claude as claude_creds;
 use chrono::{Duration, Utc};
@@ -43,7 +41,6 @@ pub fn fetch() -> Result<ProviderSnapshot, String> {
     Ok(snap)
 }
 
-/// Pure parse of Anthropic OAuth usage JSON (unit-tested).
 pub fn parse_oauth_usage(raw: &str) -> Result<ProviderSnapshot, String> {
     let v: Value = serde_json::from_str(raw).map_err(|e| format!("claude usage parse: {e}"))?;
     let rl = v.get("rate_limits").unwrap_or(&v);

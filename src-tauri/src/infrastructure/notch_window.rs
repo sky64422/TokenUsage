@@ -1,4 +1,3 @@
-//! Owns physical geometry and transparent input; frontend never moves the HWND.
 use crate::{domain::{notch::*, reveal::{folded_rect, NotchReveal}}, state::AppHandleState};
 use std::{sync::Mutex, time::{Duration, Instant}};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};

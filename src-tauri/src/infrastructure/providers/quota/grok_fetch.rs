@@ -1,5 +1,3 @@
-//! HTTP + short cache for Grok billing (excluded from coverage gate).
-
 use super::http::{check_usage_http, parse_oauth_refresh_body, shared_client, OAuthTokens, TtlBodyCache};
 use std::time::Duration;
 
@@ -36,7 +34,6 @@ pub fn get_billing_json(access_token: &str, user_id: Option<&str>) -> Result<Str
     Ok(body)
 }
 
-/// OIDC refresh_token grant against auth.x.ai (or issuer-derived token URL).
 pub fn refresh_access_token(issuer: &str, client_id: &str, refresh_token: &str) -> Result<OAuthTokens, String> {
     let base = issuer.trim_end_matches('/');
     let token_url = if base.eq_ignore_ascii_case("https://auth.x.ai") {

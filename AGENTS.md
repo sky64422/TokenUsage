@@ -33,6 +33,7 @@
 - **Opacity slider:** neutral chrome + small off-white thumb — not accent/cyan. Preserve readability floors in `applyPanelOpacity` + token `max(...)` alphas; do not let glass wipe out meta/reset text.
 - **Autostart:** never call OS `enable` from debug/`tauri dev` (see `sync_os_autostart`).
 - Prefer thin `commands.rs`; put logic in `application` / `domain` / provider adapters.
+- **Minimal comments (AI-first codebase):** Keep comments to the bare minimum so agents reason directly from code rather than stale prose. Do **not** add file headers, section banners, restating docstrings, or narrative step-by-step comments. Only keep comments when the code itself cannot express a critical constraint: non-obvious external/OS/vendor quirks, `unsafe` / security / privacy invariants, license attributions, or compiler/linter directives (`/// <reference ...>`, `eslint-disable`, etc.). When code changes, delete or update any affected comment immediately.
 - Keep `tmp/updater.key` **out of git** (signing private key).
 
 ## Verify before claiming done

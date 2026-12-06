@@ -81,7 +81,6 @@ impl TrackedFile {
             Ok(())
         })();
         if ok.is_err() {
-            // Unreadable is unknown, never an idle or busy fallback.
             *self = Self::default();
         }
     }
@@ -180,8 +179,6 @@ impl ActivityMonitor {
         }
     }
 
-    /// Call on a blocking worker. Discovery runs at most every 30s; unchanged
-    /// files are not parsed again, but TTLs are evaluated on every sample.
     pub fn sample(&mut self, now: DateTime<Utc>) -> Vec<ProviderActivity> {
         if !self.disabled {
             if is_stale(self.last_discovery, now) {
@@ -236,7 +233,6 @@ impl ActivityMonitor {
             self.codex_db_cache.sig = Some(combined);
         }
         let started = self.codex_db_cache.started_at?;
-        // Guard against stale inProgress turns left behind after crashes (>10m).
         (now >= started && now - started <= Duration::minutes(10)).then_some(ProviderActivity {
             provider_id: ProviderId::Codex,
             state: ActivityState::Running,

@@ -11,7 +11,6 @@ const EDGE_ORDER: [NotchEdge; 4] = [
     NotchEdge::Bottom,
 ];
 
-/// Pure drag selection in physical desktop coordinates. Persistence belongs to the controller.
 pub struct NotchDrag {
     pub placement: NotchPlacement,
     pub active: bool,
@@ -98,8 +97,6 @@ impl NotchDrag {
         self.placement = next;
         Ok(())
     }
-    // A native sample may jump over the entire 24..64 DIP docking band.
-    // Test the swept segment at entry instead of depending on sampling speed.
     fn crossed_entry(
         &self,
         from: &MonitorArea,
@@ -118,7 +115,6 @@ impl NotchDrag {
                 let t = (MONITOR_ENTRY - before) / (after - before);
                 let x = previous.0 + (next.0 - previous.0) * t;
                 let y = previous.1 + (next.1 - previous.1) * t;
-                // The destination and hysteresis still apply, including diagonal seams.
                 if !to.bounds.contains(x, y) || !entered_monitor(from, to, x, y) {
                     return None;
                 }
@@ -164,7 +160,6 @@ fn entered_monitor(from: &MonitorArea, to: &MonitorArea, x: f64, y: f64) -> bool
     let a = from.bounds;
     let b = to.bounds;
     let inset = MONITOR_ENTRY * to.scale;
-    // Only the crossed seam needs hysteresis; the pointer may hug an outer edge.
     if b.x + b.width <= a.x && b.x + b.width - x + EPSILON < inset {
         return false;
     }

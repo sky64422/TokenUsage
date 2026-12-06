@@ -1,5 +1,3 @@
-//! HTTP + short cache for Claude OAuth usage (excluded from coverage gate).
-
 use super::http::{check_usage_http, parse_oauth_refresh_body, shared_client, OAuthTokens, TtlBodyCache};
 use std::time::Duration;
 

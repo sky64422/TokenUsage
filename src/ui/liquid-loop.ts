@@ -1,4 +1,3 @@
-/** Serialize capture, discard old-theme images, and release native exclusion on stop. */
 export function createLiquidLoop<T>(io: {
   request: (tick: (time: number) => void) => number;
   cancel: (id: number) => void;
@@ -37,7 +36,6 @@ export function createLiquidLoop<T>(io: {
     if (interval !== previousInterval) { due = now; previousInterval = interval; }
     if (busy) return;
     if (now < due) { schedule(); return; }
-    // Preserve fractional frame time; missed refreshes must not accumulate queued reads.
     due = Math.max(due, now - interval) + interval;
     busy = true;
     const generation = epoch;

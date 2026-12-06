@@ -1,19 +1,15 @@
-//! Claude Code OAuth from `~/.claude/.credentials.json`.
-
 use crate::infrastructure::providers::paths::claude_home;
 use chrono::{DateTime, TimeZone, Utc};
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// Public Claude Code OAuth client id (embedded in Claude CLI).
 pub const DEFAULT_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClaudeCredentials {
     pub access_token: String,
     pub refresh_token: Option<String>,
-    /// Unix ms when access expires (Claude CLI stores ms).
     pub expires_at_ms: Option<i64>,
     pub subscription_type: Option<String>,
     pub rate_limit_tier: Option<String>,
@@ -110,21 +106,16 @@ fn parse_expires_ms(v: Option<&Value>) -> Option<i64> {
     None
 }
 
-/// Claude CLI stores `expiresAt` as unix **milliseconds**.
-/// Values in the unix-seconds range (~1e9–1e11) are converted to ms.
 fn normalize_expires_ms(n: i64) -> Option<i64> {
     if n <= 0 {
         return None;
     }
-    // Already ms (e.g. Date.now() ~ 1.7e12)
     if n >= 100_000_000_000 {
         return Some(n);
     }
-    // Unix seconds (~1e9–1e11) → ms
     if n >= 1_000_000_000 {
         return Some(n * 1000);
     }
-    // Tiny numbers (tests / sentinels): keep as-is
     Some(n)
 }
 
@@ -143,7 +134,6 @@ pub fn needs_refresh(creds: &ClaudeCredentials, skew: chrono::Duration) -> bool 
     }
 }
 
-/// Atomic update of access/refresh/expiry under `claudeAiOauth`.
 pub fn write_refreshed(
     path: &Path,
     access_token: &str,

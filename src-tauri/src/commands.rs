@@ -94,14 +94,7 @@ pub fn set_theme(state: State<'_, AppHandleState>, theme: AppTheme) -> Result<()
     state.core.set_theme(theme)
 }
 
-/// Sync login-item registration with the OS.
-///
-/// **Release only for enable:** `tauri dev` runs `target/debug/token-usage.exe`,
-/// which loads the Vite `devUrl`. If that path is registered for boot, login
-/// starts a broken widget (no Vite) and overwrites a good install-path entry.
-/// Preference is still persisted; OS registration is applied on the next
-/// release/install run. Disable is always applied so a bad entry can be cleared
-/// from a debug session.
+// Release-only enable: registering target/debug breaks login when Vite is not running.
 pub(crate) fn sync_os_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
     use tauri_plugin_autostart::ManagerExt;
     let autostart = app.autolaunch();

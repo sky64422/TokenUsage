@@ -1,4 +1,3 @@
-//! Official CLI quotas only. Never uses cloudcode-pa, browser scraping or estimates.
 use super::{agy_cli, snapshot::finish_snapshot};
 use crate::domain::types::{
     DataSource, ProviderId, ProviderSnapshot, SnapshotStatus, UsageUnit, UsageWindow, WindowKind,

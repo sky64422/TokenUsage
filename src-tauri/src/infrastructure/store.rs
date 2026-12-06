@@ -18,11 +18,6 @@ fn corrupt_backup_path(path: &Path) -> PathBuf {
     path.with_file_name(format!("{name}.corrupt"))
 }
 
-/// Load persisted state.
-///
-/// Missing file is a first run → `Ok(default_state())`.
-/// Unreadable or invalid JSON is **not** treated as defaults: the file is moved
-/// aside to `*.json.corrupt` and this returns `Err`.
 pub fn load_state(app_data_dir: &Path) -> Result<PersistedState, String> {
     let path = state_path(app_data_dir);
     match std::fs::read_to_string(&path) {

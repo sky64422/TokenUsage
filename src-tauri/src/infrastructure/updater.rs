@@ -1,5 +1,3 @@
-//! In-app updates: background download on check, install on user action (Electron-like).
-
 use crate::state::AppHandleState;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +9,6 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 const UPDATE_CHECK_DELAY: Duration = Duration::from_millis(500);
 const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
-/// Payload for frontend badge / tooltip.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub struct UpdateInfo {
@@ -28,7 +25,6 @@ pub struct DownloadProgress {
     pub received: u64,
 }
 
-/// Holds a verified package ready to install (download finished).
 pub struct PendingUpdateState {
     ready: Mutex<Option<ReadyPackage>>,
     downloading: AtomicBool,
@@ -68,7 +64,6 @@ pub fn get_pending_update_info(app: &AppHandle) -> Option<UpdateInfo> {
     guard.as_ref().map(|pkg| pkg.info.clone())
 }
 
-/// Release builds only: check, notify UI, download in background, then mark ready.
 pub fn spawn_update_check(app: AppHandle) {
     if cfg!(debug_assertions) {
         return;
@@ -86,7 +81,6 @@ pub fn spawn_update_check(app: AppHandle) {
     });
 }
 
-/// Check + download into pending store (no install). Emits progress / ready events.
 pub async fn prepare_update(app: &AppHandle) -> Result<Option<UpdateInfo>, String> {
     let pending = app
         .try_state::<PendingUpdateState>()
@@ -187,7 +181,6 @@ async fn prepare_update_inner(
     Ok(Some(info))
 }
 
-/// Install a previously downloaded package and restart.
 pub fn install_pending_update(app: &AppHandle) -> Result<bool, String> {
     let pending = app
         .try_state::<PendingUpdateState>()
@@ -213,7 +206,6 @@ pub fn install_pending_update(app: &AppHandle) -> Result<bool, String> {
     app.restart();
 }
 
-/// Manual path: install pending if ready; otherwise download+install in one shot.
 pub async fn check_and_install_update(app: &AppHandle) -> Result<bool, String> {
     if let Ok(true) = try_install_if_ready(app) {
         return Ok(true);

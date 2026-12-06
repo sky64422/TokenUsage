@@ -1,5 +1,3 @@
-//! HTTP + short cache for Codex wham/usage (excluded from coverage gate).
-
 use super::http::{check_usage_http, parse_oauth_refresh_body, shared_client, OAuthTokens, TtlBodyCache};
 use std::time::Duration;
 
@@ -29,7 +27,6 @@ pub fn get_usage_json(url: &str, access_token: &str, account_id: Option<&str>) -
     Ok(body)
 }
 
-/// Cache an absolute reset once, so a relative countdown cannot drift on replay.
 fn anchor_relative_resets(raw: &str, fetched: chrono::DateTime<chrono::Utc>) -> Result<String, String> {
     fn visit(val: &mut serde_json::Value, fetched: chrono::DateTime<chrono::Utc>) {
         match val {

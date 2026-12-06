@@ -388,12 +388,10 @@ mod tests {
         f.write_all(b.as_bytes()).unwrap();
         assert_eq!(settle(&mut r).today.totals.total(), Some(290));
 
-        // Same-size rewrite with different model
         fs::write(&p, meta("s") + &ctx("bravo") + &ev(100, 20)).unwrap();
         fs::File::options().write(true).open(&p).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
         assert_eq!(settle(&mut r).today.models[0].model.as_deref(), Some("bravo"));
 
-        // Fork lineage dedup
         let d2 = tempfile::tempdir().unwrap();
         let hist = ctx("a") + &ev(100, 20) + &ev(200, 40);
         fs::write(d2.path().join("p.jsonl"), meta("p") + &hist).unwrap();
@@ -423,7 +421,6 @@ mod tests {
         assert!(r2.files.values().map(|c| c.pending.capacity()).sum::<usize>() <= READ_BUDGET);
         assert!(r2.files.values().any(|c| c.partial));
 
-        // Hot file loaded before archive backlog
         let d3 = tempfile::tempdir().unwrap();
         for i in 0..8 {
             let ap = d3.path().join(format!("archive-{i:02}.jsonl"));
@@ -437,7 +434,6 @@ mod tests {
         assert_eq!(r3.summary(now(), &[]).today.totals.total(), Some(120));
         assert!(r3.files[&recent].caught_up && r3.files.values().any(|c| !c.caught_up));
 
-        // Future record activation without replay
         let d4 = tempfile::tempdir().unwrap();
         let fp = d4.path().join("f.jsonl");
         let scan_at = now();

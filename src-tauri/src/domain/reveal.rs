@@ -1,4 +1,3 @@
-//! Rail auto-hide timing and the physical edge target; no window movement.
 use super::notch::{NotchEdge, NotchLayout, Rect};
 use std::time::Duration;
 

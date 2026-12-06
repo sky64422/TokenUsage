@@ -8,7 +8,6 @@ pub struct OpacityPolicy;
 impl OpacityPolicy {
     pub const MIN: f64 = 0.35;
     pub const MAX: f64 = 1.0;
-    /// Readable glass without feeling heavy.
     pub const DEFAULT: f64 = 0.92;
 }
 

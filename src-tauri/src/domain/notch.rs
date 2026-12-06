@@ -1,4 +1,3 @@
-//! Physical screen placement; no OS calls, persistence, or vendor policy.
 use serde::{Deserialize, Serialize};
 
 pub const DEPTH: f64 = 56.;

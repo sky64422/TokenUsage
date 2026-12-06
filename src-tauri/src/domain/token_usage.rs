@@ -1,4 +1,3 @@
-//! Recorded token metadata; independent of vendor quota and activity.
 use super::types::{UsageWindow, WindowKind};
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use serde::{Deserialize, Serialize};

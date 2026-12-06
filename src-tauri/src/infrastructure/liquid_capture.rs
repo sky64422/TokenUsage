@@ -1,4 +1,3 @@
-//! Bounded capture buffers. GDI/WGC handles stay on the capture worker thread.
 use std::sync::{atomic::{AtomicU64, Ordering}, mpsc, Arc, Mutex};
 use tokio::sync::oneshot;
 

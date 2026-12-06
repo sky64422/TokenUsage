@@ -1,4 +1,3 @@
-//! Live desktop capture and backdrop lease management.
 use super::liquid_capture::{CapturePadding, CaptureWorker, FrameKey};
 use crate::state::AppHandleState;
 use std::sync::Mutex;

@@ -4,7 +4,6 @@ const WASH_MIN = 0.34, WASH_MAX = 0.72;
 const LUMA_BINS = 16, LUMA_SAMPLES = 256, LUMA_PERCENTILE = 0.95;
 const CONTRAST_SAMPLES = 64, LIGHT_ENTER = 0.68, LIGHT_LEAVE = 0.56;
 
-/** Validate dimensions before exposing the native RGBA buffer; no Blob or decoder. */
 export function decodeLiquidFrame(data: ArrayBuffer, width: number, height: number): Uint8ClampedArray {
   if (data.byteLength < HEADER_BYTES) throw Error("Truncated Liquid frame");
   const v = new DataView(data);
@@ -17,7 +16,6 @@ export function decodeLiquidFrame(data: ArrayBuffer, width: number, height: numb
   return new Uint8ClampedArray(data, HEADER_BYTES);
 }
 
-/** Dark scenes stay clear; bright areas receive enough smoke to keep white text readable. */
 export function liquidWash(pixels: Uint8ClampedArray): number {
   const bins = new Uint16Array(LUMA_BINS);
   const stride = Math.max(1, Math.floor(pixels.length / 4 / LUMA_SAMPLES)) * 4;
@@ -35,7 +33,6 @@ export function liquidWash(pixels: Uint8ClampedArray): number {
   return WASH_MIN + (WASH_MAX - WASH_MIN) * bin / (LUMA_BINS - 1);
 }
 
-/** Separate thresholds avoid flickering near the bright/dark boundary. */
 export function liquidContrast(pixels: Uint8ClampedArray, previous = "dark"): string {
   if (!pixels.length) return previous;
   const threshold = previous === "light" ? LIGHT_LEAVE : LIGHT_ENTER;

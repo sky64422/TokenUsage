@@ -228,7 +228,6 @@ impl AppCore {
         placement: crate::domain::notch::NotchPlacement,
     ) -> Result<(), String> {
         placement.validate()?;
-        // A failed write must not turn a transient drag into committed state.
         let mut guard = self.lock();
         let mut next = guard.state.clone();
         next.settings.notch = placement;
@@ -301,7 +300,6 @@ fn ordered_snapshots(map: &HashMap<ProviderId, ProviderSnapshot>) -> Vec<Provide
         .collect()
 }
 
-/// When vendor quota misses: show a card, not a local token estimate.
 fn missing_quota_snapshot(id: ProviderId, vendor_err: Option<&str>) -> ProviderSnapshot {
     let err = vendor_err.unwrap_or("");
     let lower = err.to_ascii_lowercase();

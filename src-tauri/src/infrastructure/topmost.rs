@@ -1,10 +1,4 @@
-//! Keeps the notch in Windows' topmost z-order band for the life of the session.
-//!
-//! `tao` only calls `SetWindowPos` when its own internal flag changes value.
-//! Under Windows, other applications (fullscreen apps, games, elevated windows)
-//! can sink the notch behind normal windows even while `WS_EX_TOPMOST` remains set.
-//! This module checks if the notch has been pushed out of the topmost band
-//! and reasserts it using native `SetWindowPos(HWND_TOPMOST, ...)`.
+//! Windows can sink WS_EX_TOPMOST windows behind fullscreen/elevated apps without tao knowing; reassert natively.
 
 use tauri::WebviewWindow;
 

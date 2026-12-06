@@ -1,5 +1,3 @@
-//! Shared vendor snapshot assembly (primary % / reset / status) and window helpers.
-
 use crate::domain::types::{
     DataSource, ProviderId, ProviderSnapshot, SnapshotStatus, UsageUnit, UsageWindow, WindowKind,
 };

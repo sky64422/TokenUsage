@@ -115,7 +115,6 @@ describe("opacityTicksHtml", () => {
     const count = (html.match(/<span class="opacity-tick/g) || []).length;
     expect(count).toBe(20);
     const majorCount = (html.match(/opacity-tick major/g) || []).length;
-    // 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 are multiples of 10%
     expect(majorCount).toBe(10);
   });
 });

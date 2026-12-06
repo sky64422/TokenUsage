@@ -1,4 +1,3 @@
-//! Read-only CLI lifecycle hints. Transcript contents are never retained or emitted.
 mod evidence;
 mod monitor;
 pub use monitor::ActivityMonitor;

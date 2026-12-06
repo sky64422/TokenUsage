@@ -1,5 +1,3 @@
-//! Grok Build OAuth from `~/.grok/auth.json` (issuer-keyed map).
-
 use crate::infrastructure::providers::paths::grok_home;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -8,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GrokCredentials {
-    /// Map key in auth.json (e.g. `https://auth.x.ai::<client_id>`).
     pub storage_key: String,
     pub access_token: String,
     pub refresh_token: Option<String>,
@@ -102,7 +99,6 @@ pub fn parse_auth_json(raw: &str, path: PathBuf) -> Result<GrokCredentials, Stri
         return Err("Grok auth.json has no usable access token".into());
     }
 
-    // Prefer official xAI issuer entries over third-party IDPs and unexpired sessions over expired ones.
     let now = Utc::now();
     let is_xai = |c: &GrokCredentials| {
         c.storage_key.starts_with("https://auth.x.ai::")
@@ -128,7 +124,6 @@ fn parse_expires_at(s: &str) -> Option<DateTime<Utc>> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
         return Some(dt.with_timezone(&Utc));
     }
-    // Accept fractional without timezone quirks by appending Z if missing
     let normalized = if s.ends_with('Z') || s.contains('+') {
         s.to_string()
     } else {
@@ -139,15 +134,13 @@ fn parse_expires_at(s: &str) -> Option<DateTime<Utc>> {
         .map(|d| d.with_timezone(&Utc))
 }
 
-/// True when access token is missing expiry or expires within `skew`.
 pub fn needs_refresh(creds: &GrokCredentials, skew: chrono::Duration) -> bool {
     match creds.expires_at {
-        None => false, // unknown expiry — try as-is first
+        None => false,
         Some(exp) => exp <= Utc::now() + skew,
     }
 }
 
-/// Persist refreshed tokens into auth.json under the same map key (atomic best-effort).
 pub fn write_refreshed(
     path: &Path,
     storage_key: &str,

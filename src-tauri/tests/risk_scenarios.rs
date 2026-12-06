@@ -1,4 +1,3 @@
-//! Risk scenarios: corrupt state, AppCore settings, provider visibility.
 use std::{fs, sync::Once};
 use tempfile::tempdir;
 use token_usage_lib::application::service::AppCore;

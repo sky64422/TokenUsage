@@ -1,5 +1,3 @@
-//! Shared skip flag, body cache, and usage-HTTP status mapping.
-
 use reqwest::StatusCode;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -87,7 +85,6 @@ pub fn parse_oauth_refresh_body(
     })
 }
 
-/// Map vendor usage HTTP status/body to a short UI-safe error.
 pub fn check_usage_http(
     provider: &str,
     login_hint: &str,

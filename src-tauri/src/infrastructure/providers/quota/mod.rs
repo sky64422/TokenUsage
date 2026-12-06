@@ -1,6 +1,5 @@
 pub mod agy;
 mod agy_cli;
-// Direct vendor quota (OAuth endpoints and official CLI).
 
 pub mod claude;
 pub mod claude_fetch;
@@ -13,7 +12,6 @@ pub mod snapshot;
 
 use crate::domain::types::{ProviderId, ProviderSnapshot};
 
-/// Fetch personal direct quota for a provider.
 pub fn fetch(id: ProviderId) -> Result<ProviderSnapshot, String> {
     match id {
         ProviderId::Claude => claude::fetch(),

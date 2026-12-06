@@ -1,5 +1,3 @@
-//! Codex / ChatGPT subscription quota via `chatgpt.com/backend-api/wham/usage`.
-
 use crate::domain::types::{ProviderId, ProviderSnapshot, UsageWindow, WindowKind};
 use crate::infrastructure::providers::credentials::codex::{self as codex_creds, CodexCredentials};
 use chrono::{Duration, Utc};
@@ -51,7 +49,6 @@ fn refresh_creds(creds: &mut CodexCredentials) -> Result<(), String> {
     Ok(())
 }
 
-/// Pure parse of wham/usage JSON (unit-tested).
 pub fn parse_wham_usage(raw: &str) -> Result<ProviderSnapshot, String> {
     let v: WhamUsage = serde_json::from_str(raw).map_err(|e| format!("codex usage parse: {e}"))?;
     let mut windows = Vec::new();

@@ -63,25 +63,19 @@ pub enum SnapshotStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DataSource {
-    /// Vendor quota from OAuth endpoints or the official Antigravity CLI.
     Vendor,
-    /// Vendor miss — no secondary estimate path.
     Unavailable,
 }
-
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UsageWindow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     pub kind: WindowKind,
-    /// Used percentage reported by the vendor.
     pub used: f64,
     pub limit: Option<f64>,
     pub unit: UsageUnit,
-    /// ISO-8601 UTC when this window resets, if known.
     pub resets_at: Option<String>,
-    /// 0.0–100.0 when computable.
     pub used_percent: Option<f64>,
     pub label: Option<String>,
 }
@@ -97,7 +91,6 @@ pub struct ProviderSnapshot {
     pub source: DataSource,
     pub as_of: String,
     pub message: Option<String>,
-    /// Primary (most urgent) reset ISO time for glanceable UI.
     pub primary_resets_at: Option<String>,
     pub primary_used_percent: Option<f64>,
 }
@@ -154,7 +147,6 @@ pub struct AppSettings {
 fn default_true() -> bool {
     true
 }
-
 
 impl Default for AppSettings {
     fn default() -> Self {
