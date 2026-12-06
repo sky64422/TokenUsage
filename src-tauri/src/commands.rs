@@ -94,6 +94,10 @@ pub fn set_theme(state: State<'_, AppHandleState>, theme: AppTheme) -> Result<()
     state.core.set_theme(theme)
 }
 
+pub(crate) const fn should_enable_os_autostart(is_debug: bool, enabled: bool) -> bool {
+    !is_debug && enabled
+}
+
 // Release-only enable: registering target/debug breaks login when Vite is not running.
 pub(crate) fn sync_os_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
     use tauri_plugin_autostart::ManagerExt;
@@ -104,7 +108,7 @@ pub(crate) fn sync_os_autostart(app: &AppHandle, enabled: bool) -> Result<(), St
         }
         return Ok(());
     }
-    if enabled {
+    if should_enable_os_autostart(false, enabled) {
         autostart.enable().map_err(|e| e.to_string())?;
     } else {
         autostart.disable().map_err(|e| e.to_string())?;
@@ -195,4 +199,17 @@ pub fn show_from_handle(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         crate::infrastructure::poll::refresh_and_emit(&app, core).await;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_enable_os_autostart;
+
+    #[test]
+    fn debug_builds_never_enable_os_autostart() {
+        assert!(!should_enable_os_autostart(true, true));
+        assert!(!should_enable_os_autostart(true, false));
+        assert!(should_enable_os_autostart(false, true));
+        assert!(!should_enable_os_autostart(false, false));
+    }
 }

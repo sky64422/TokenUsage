@@ -86,6 +86,14 @@ describe("applyPanelOpacity", () => {
     expect(parseFloat(vars["--fg-opacity"])).toBeGreaterThan(0.4);
     expect(parseFloat(vars["--accent-opacity"])).toBeGreaterThan(0.36);
     expect(parseFloat(vars["--chrome-opacity"])).toBeGreaterThan(0.28);
+
+    for (const input of [0, 0.1, OPACITY_MIN]) {
+      applyPanelOpacity(mockEl, input);
+      expect(parseFloat(vars["--panel-opacity"])).toBeGreaterThanOrEqual(OPACITY_MIN);
+      expect(parseFloat(vars["--fg-opacity"])).toBeGreaterThanOrEqual(0.4);
+      expect(parseFloat(vars["--accent-opacity"])).toBeGreaterThanOrEqual(0.36);
+      expect(parseFloat(vars["--chrome-opacity"])).toBeGreaterThanOrEqual(0.28);
+    }
   });
 
   it("reduces Liquid material strength faster while preserving the endpoints", () => {

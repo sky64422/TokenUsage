@@ -21,15 +21,17 @@ jobs:
         with:
           node-version: "20"
           cache: npm
-      - name: Install and build
+      - name: Install, lint, test, and build
         run: |
           npm ci
+          npm run lint:invariants
+          npx vitest run
           npm run build
 
   rust:
     runs-on: ubuntu-latest
     env:
-      TOKENUSAGE_SKIP_TOKSCALE: "1"
+      TOKENUSAGE_SKIP_DIRECT_QUOTA: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -72,7 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      TOKENUSAGE_SKIP_TOKSCALE: "1"
+      TOKENUSAGE_SKIP_DIRECT_QUOTA: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

@@ -31,7 +31,11 @@ fn risk_legacy_partial_and_theme_migrations() {
     assert_eq!(loaded.settings.notch, Default::default());
     save_state(dir.path(), &loaded).unwrap();
     let saved: serde_json::Value = serde_json::from_str(&fs::read_to_string(state_path(dir.path())).unwrap()).unwrap();
-    assert!(saved["settings"].get("window").is_none() && saved["settings"].get("show_period").is_none());
+    assert!(saved["settings"].get("window").is_none()
+        && saved["settings"].get("show_period").is_none()
+        && saved["settings"].get("refresh_secs").is_none()
+        && saved["settings"].get("hotkey").is_none()
+        && saved["settings"].get("use_tokscale").is_none());
     assert_eq!(load_state(dir.path()).unwrap(), loaded);
 
     for (legacy, expected) in [(None, "liquid"), (Some("system"), "dark"), (Some("light"), "dark"), (Some("future"), "dark"), (Some("glass"), "glass"), (Some("liquid"), "liquid")] {
@@ -65,8 +69,20 @@ fn risk_appcore_settings_persistence_and_provider_rules() {
 
     let snaps = core.refresh_all();
     assert!(!snaps.is_empty());
-    assert!(snaps.iter().all(|s| s.source == DataSource::Unavailable
-        && s.token_usage.as_ref().is_some_and(|t| t.source == "local_records" && t.status == TokenUsageStatus::Ready && t.today.models.is_empty())));
+    assert!(snaps.iter().all(|s| {
+        let vendor_only = match s.source {
+            DataSource::Vendor => false,
+            DataSource::Unavailable => true,
+        };
+        vendor_only
+            && s.windows.is_empty()
+            && s.primary_used_percent.is_none()
+            && s.token_usage.as_ref().is_some_and(|t| {
+                t.source == "local_records"
+                    && t.status == TokenUsageStatus::Ready
+                    && t.today.models.is_empty()
+            })
+    }));
     assert!(core.diagnostics().lines.iter().any(|l| l.contains("refreshed")));
 
     for theme in [AppTheme::Glass, AppTheme::Liquid, AppTheme::Dark] {
