@@ -1,6 +1,6 @@
 //! HTTP + short cache for Codex wham/usage (excluded from coverage gate).
 
-use super::http::{check_usage_http, TtlBodyCache};
+use super::http::{check_usage_http, shared_client, TtlBodyCache};
 use std::time::Duration;
 
 static CACHE: TtlBodyCache = TtlBodyCache::new(45);
@@ -14,14 +14,12 @@ pub fn get_usage_json(
         return Ok(body);
     }
 
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .user_agent("TokenUsage/0.1 (personal quota; Codex OAuth)")
-        .build()
-        .map_err(|e| format!("http client: {e}"))?;
+    let client = shared_client()?;
 
     let mut req = client
         .get(url)
+        .timeout(Duration::from_secs(20))
+        .header("User-Agent", "TokenUsage/0.1 (personal quota; Codex OAuth)")
         .header("Authorization", format!("Bearer {access_token}"))
         .header("Accept", "application/json");
     if let Some(id) = account_id {
@@ -89,11 +87,7 @@ pub struct RefreshedTokens {
 }
 
 pub fn refresh_access_token(refresh_token: &str) -> Result<RefreshedTokens, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .user_agent("TokenUsage/0.1 (personal quota; Codex OAuth)")
-        .build()
-        .map_err(|e| format!("http client: {e}"))?;
+    let client = shared_client()?;
 
     let body = serde_json::json!({
         "client_id": CLIENT_ID,
@@ -103,6 +97,8 @@ pub fn refresh_access_token(refresh_token: &str) -> Result<RefreshedTokens, Stri
 
     let resp = client
         .post(TOKEN_URL)
+        .timeout(Duration::from_secs(30))
+        .header("User-Agent", "TokenUsage/0.1 (personal quota; Codex OAuth)")
         .header("Content-Type", "application/json")
         .header("Accept", "application/json")
         .json(&body)

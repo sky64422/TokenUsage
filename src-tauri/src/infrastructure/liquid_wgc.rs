@@ -268,18 +268,17 @@ impl WgcCapture {
         session.dragging = dragging;
         session.padding = margin;
         let Some(pixels) = session
-            .pixels(sampled, crop, slot.unwrap_or(0), slot.map(|_| key))
+            .pixels_padded(sampled, key, crop, slot.unwrap_or(0), slot.map(|_| key))
             .map_err(|e| e.to_string())?
         else {
             return Ok(Vec::new());
         };
-        let pixels = extend_monitor_edges(pixels, sampled, key);
         if let Some(slot) = slot {
             super::liquid_events::record_region(slot, key);
-            self.caches[slot].frame(key, &pixels)
+            self.caches[slot].frame(key, pixels)
         } else {
             Ok(super::liquid_capture::bmp_frame(
-                key.width, key.height, &pixels,
+                key.width, key.height, pixels,
             ))
         }
     }
@@ -320,6 +319,7 @@ fn clipped_key(key: FrameKey, bounds: RECT) -> Option<FrameKey> {
     })
 }
 
+#[cfg(test)]
 fn extend_monitor_edges(pixels: Vec<u8>, sampled: FrameKey, requested: FrameKey) -> Vec<u8> {
     if sampled == requested {
         return pixels;
@@ -420,13 +420,15 @@ struct MonitorSession {
     // Cache the stable native canvas, including unopened detail areas. Returning
     // every source frame promptly keeps both pool buffers available to WGC.
     latest: Option<ID3D11Texture2D>,
+    latest_size: (u32, u32),
     latest_valid: bool,
     dragging: bool,
     staging: [Option<(u32, u32, ID3D11Texture2D)>; 2],
+    scratch: Vec<u8>,
     last_read: Instant,
     padding: u32,
     frame_token: Option<i64>,
-    revision: u64,
+    revisions: [u64; 2],
     read_keys: [Option<(FrameKey, u64)>; 2],
 }
 impl Drop for MonitorSession {
@@ -494,13 +496,15 @@ impl MonitorSession {
             pool,
             session,
             latest: None,
+            latest_size: (0, 0),
             latest_valid: false,
             dragging: false,
             staging: [None, None],
+            scratch: Vec::new(),
             last_read: Instant::now(),
             padding: 0,
             frame_token: None,
-            revision: 0,
+            revisions: [0, 0],
             read_keys: [None, None],
         };
         let filter: DisplaySession = result.session.cast()?;
@@ -527,13 +531,14 @@ impl MonitorSession {
         );
         Ok(result)
     }
-    fn pixels(
+    fn pixels_padded(
         &mut self,
-        key: FrameKey,
+        sampled: FrameKey,
+        requested: FrameKey,
         crop: D3D11_BOX,
         slot: usize,
-        requested: Option<FrameKey>,
-    ) -> windows::core::Result<Option<Vec<u8>>> {
+        cache_key: Option<FrameKey>,
+    ) -> windows::core::Result<Option<&[u8]>> {
         self.last_read = Instant::now();
         loop {
             self.drain_frames()?;
@@ -553,18 +558,18 @@ impl MonitorSession {
             }
             std::thread::sleep(FRAME_POLL);
         }
-        if requested.is_some_and(|key| self.read_keys[slot] == Some((key, self.revision))) {
+        if cache_key.is_some_and(|key| self.read_keys[slot] == Some((key, self.revisions[slot]))) {
             return Ok(None);
         }
         let texture = self.latest.as_ref().unwrap();
         let surface = &mut self.staging[slot];
         if surface
             .as_ref()
-            .is_none_or(|(w, h, _)| *w != key.width || *h != key.height)
+            .is_none_or(|(w, h, _)| *w != sampled.width || *h != sampled.height)
         {
             let desc = D3D11_TEXTURE2D_DESC {
-                Width: key.width,
-                Height: key.height,
+                Width: sampled.width,
+                Height: sampled.height,
                 MipLevels: 1,
                 ArraySize: 1,
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -581,7 +586,7 @@ impl MonitorSession {
                 self.device
                     .CreateTexture2D(&desc, None, Some(&mut staging))?;
             }
-            *surface = Some((key.width, key.height, staging.unwrap()));
+            *surface = Some((sampled.width, sampled.height, staging.unwrap()));
         }
         let staging = &surface.as_ref().unwrap().2;
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
@@ -591,31 +596,67 @@ impl MonitorSession {
             self.context
                 .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
         }
-        let row_bytes = key.width as usize * 4;
-        let mut pixels = vec![0; row_bytes * key.height as usize];
-        for (row, dst) in pixels.chunks_exact_mut(row_bytes).enumerate() {
-            unsafe {
-                dst.copy_from_slice(std::slice::from_raw_parts(
-                    (mapped.pData as *const u8).add(row * mapped.RowPitch as usize),
-                    row_bytes,
-                ));
+        let dst_stride = requested.width as usize * 4;
+        let dst_len = dst_stride * requested.height as usize;
+        if self.scratch.len() != dst_len {
+            self.scratch.resize(dst_len, 0);
+        }
+        let src_stride = sampled.width as usize * 4;
+        let pitch = mapped.RowPitch as usize;
+        let src_base = mapped.pData as *const u8;
+        if sampled == requested {
+            for (row, dst) in self.scratch.chunks_exact_mut(src_stride).enumerate() {
+                unsafe {
+                    dst.copy_from_slice(std::slice::from_raw_parts(
+                        src_base.add(row * pitch),
+                        src_stride,
+                    ));
+                }
+            }
+        } else {
+            let left = (sampled.x - requested.x) as usize * 4;
+            let right_start = left + src_stride;
+            let max_sy = sampled.height as i64 - 1;
+            let y_offset = requested.y as i64 - sampled.y as i64;
+            for (y, row) in self.scratch.chunks_exact_mut(dst_stride).enumerate() {
+                let sy = (y_offset + y as i64).clamp(0, max_sy) as usize;
+                let source = unsafe {
+                    std::slice::from_raw_parts(src_base.add(sy * pitch), src_stride)
+                };
+                row[left..right_start].copy_from_slice(source);
+                if left > 0 {
+                    let first_px = &source[..4];
+                    for pixel in row[..left].chunks_exact_mut(4) {
+                        pixel.copy_from_slice(first_px);
+                    }
+                }
+                if right_start < dst_stride {
+                    let last_px = &source[src_stride - 4..];
+                    for pixel in row[right_start..].chunks_exact_mut(4) {
+                        pixel.copy_from_slice(last_px);
+                    }
+                }
             }
         }
         unsafe {
             self.context.Unmap(staging, 0);
         }
-        if let Some(key) = requested {
-            self.read_keys[slot] = Some((key, self.revision));
+        if let Some(key) = cache_key {
+            self.read_keys[slot] = Some((key, self.revisions[slot]));
         }
-        Ok(Some(pixels))
+        Ok(Some(&self.scratch))
     }
     fn drain_frames(&mut self) -> windows::core::Result<bool> {
         let mut relevant = false;
-        // Bound work to pool capacity. Frames are returned even when copying fails.
+        let mut need_copy = false;
+        let mut slot_dirty = [false, false];
+        let mut latest_frame: Option<Direct3D11CaptureFrame> = None;
+        // Bound work to pool capacity. Drain to the newest frame before copying so
+        // 2 queued frames only incur a single GPU CopySubresourceRegion.
         for _ in 0..2 {
             match self.pool.TryGetNextFrame() {
                 Ok(frame) => {
-                    let result = (|| {
+                    let check = (|| -> windows::core::Result<()> {
                         let dirty = match frame.DirtyRegions() {
                             Ok(regions) => Some(regions.into_iter().collect::<Vec<_>>()),
                             Err(error)
@@ -632,26 +673,63 @@ impl MonitorSession {
                                     .any(|r| dirty_overlaps(*r, self.bounds, rect))
                             })
                         };
-                        let changed = self.read_keys.iter().flatten().any(|(key, _)| {
-                            touches(RECT {
-                                left: key.x,
-                                top: key.y,
-                                right: key.x + key.width as i32,
-                                bottom: key.y + key.height as i32,
-                            })
-                        });
-                        if !self.latest_valid || touches(self.capture_bounds) {
-                            self.copy_canvas(&frame)?;
-                            self.revision = self.revision.wrapping_add(1);
+                        for (i, entry) in self.read_keys.iter().enumerate() {
+                            if let Some((key, _)) = entry {
+                                if touches(RECT {
+                                    left: key.x,
+                                    top: key.y,
+                                    right: key.x + key.width as i32,
+                                    bottom: key.y + key.height as i32,
+                                }) {
+                                    slot_dirty[i] = true;
+                                    relevant = true;
+                                }
+                            } else {
+                                slot_dirty[i] = true;
+                            }
                         }
-                        Ok(changed)
+                        if !self.latest_valid || touches(self.capture_bounds) {
+                            need_copy = true;
+                        }
+                        Ok(())
                     })();
-                    frame.Close()?;
-                    relevant |= result?;
+                    if let Err(err) = check {
+                        let _ = frame.Close();
+                        if let Some(prev) = latest_frame.take() {
+                            let _ = prev.Close();
+                        }
+                        return Err(err);
+                    }
+                    if let Some(prev) = latest_frame.replace(frame) {
+                        prev.Close()?;
+                    }
                 }
                 Err(error) if error.code().is_ok() => break,
-                Err(error) => return Err(error),
+                Err(error) => {
+                    if let Some(prev) = latest_frame.take() {
+                        let _ = prev.Close();
+                    }
+                    return Err(error);
+                }
             }
+        }
+        if let Some(frame) = latest_frame {
+            let copy_res = if need_copy {
+                let was_valid = self.latest_valid;
+                let res = self.copy_canvas(&frame);
+                if res.is_ok() {
+                    for (i, dirty) in slot_dirty.into_iter().enumerate() {
+                        if !was_valid || dirty {
+                            self.revisions[i] = self.revisions[i].wrapping_add(1);
+                        }
+                    }
+                }
+                res
+            } else {
+                Ok(())
+            };
+            frame.Close()?;
+            copy_res?;
         }
         Ok(relevant)
     }
@@ -691,17 +769,11 @@ impl MonitorSession {
             front: 0,
             back: 1,
         };
-        let needs_texture = self.latest.as_ref().is_none_or(|texture| {
-            let mut target = D3D11_TEXTURE2D_DESC::default();
-            unsafe {
-                texture.GetDesc(&mut target);
-            }
-            target.Width != source.right - source.left
-                || target.Height != source.bottom - source.top
-        });
-        if needs_texture {
-            desc.Width = source.right - source.left;
-            desc.Height = source.bottom - source.top;
+        let target_w = source.right - source.left;
+        let target_h = source.bottom - source.top;
+        if self.latest.is_none() || self.latest_size != (target_w, target_h) {
+            desc.Width = target_w;
+            desc.Height = target_h;
             desc.BindFlags = 0;
             desc.MiscFlags = 0;
             let mut resized = None;
@@ -710,6 +782,7 @@ impl MonitorSession {
                     .CreateTexture2D(&desc, None, Some(&mut resized))?;
             }
             self.latest = resized;
+            self.latest_size = (target_w, target_h);
         }
         unsafe {
             self.context.CopySubresourceRegion(

@@ -61,9 +61,136 @@ pub fn padded_key(key: FrameKey, padding: u32) -> Result<FrameKey, String> {
 #[derive(Default)]
 pub struct FrameCache {
     key: Option<FrameKey>,
-    bytes: Vec<u8>,
     source: Vec<u8>,
 }
+
+/// Compare two BGRA buffers ignoring the reserved alpha byte (byte 3 of each pixel).
+#[inline]
+fn bgra_rgb_equal(a: &[u8], b: &[u8]) -> bool {
+    debug_assert_eq!(a.len(), b.len());
+    debug_assert_eq!(a.len() % 4, 0);
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 support verified above; a.len() == b.len() and multiple of 4.
+            return unsafe { bgra_rgb_equal_avx2(a, b) };
+        }
+    }
+    bgra_rgb_equal_scalar(a, b)
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn bgra_rgb_equal_avx2(a: &[u8], b: &[u8]) -> bool {
+    #[cfg(target_arch = "x86")]
+    use std::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::*;
+
+    let len = a.len();
+    let mut i = 0usize;
+    let mask = _mm256_set1_epi32(0x00FF_FFFF_u32 as i32);
+    let a_ptr = a.as_ptr();
+    let b_ptr = b.as_ptr();
+    while i + 32 <= len {
+        let va = _mm256_loadu_si256(a_ptr.add(i) as *const __m256i);
+        let vb = _mm256_loadu_si256(b_ptr.add(i) as *const __m256i);
+        let diff = _mm256_xor_si256(va, vb);
+        if _mm256_testz_si256(diff, mask) == 0 {
+            return false;
+        }
+        i += 32;
+    }
+    bgra_rgb_equal_scalar(&a[i..], &b[i..])
+}
+
+#[inline]
+fn bgra_rgb_equal_scalar(a: &[u8], b: &[u8]) -> bool {
+    let mut ca = a.chunks_exact(8);
+    let mut cb = b.chunks_exact(8);
+    for (xa, xb) in ca.by_ref().zip(cb.by_ref()) {
+        let ua = u64::from_le_bytes(xa.try_into().unwrap());
+        let ub = u64::from_le_bytes(xb.try_into().unwrap());
+        if ((ua ^ ub) & 0x00FF_FFFF_00FF_FFFF) != 0 {
+            return false;
+        }
+    }
+    for (xa, xb) in ca.remainder().chunks_exact(4).zip(cb.remainder().chunks_exact(4)) {
+        if xa[0] != xb[0] || xa[1] != xb[1] || xa[2] != xb[2] {
+            return false;
+        }
+    }
+    true
+}
+
+/// Convert BGRA8 pixels directly into an LQ01 RGBA8 frame (with opaque alpha=255),
+/// skipping zero-initialization of the pixel buffer.
+fn encode_lq01_bgra(key: FrameKey, bgra: &[u8]) -> Vec<u8> {
+    let total = FRAME_HEADER + bgra.len();
+    let mut out = Vec::<u8>::with_capacity(total);
+    out.extend_from_slice(b"LQ01");
+    out.extend_from_slice(&key.width.to_le_bytes());
+    out.extend_from_slice(&key.height.to_le_bytes());
+    let dst = &mut out.spare_capacity_mut()[..bgra.len()];
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 verified; dst has bgra.len() writable bytes (multiple of 4).
+            unsafe {
+                swizzle_bgra_to_rgba_avx2(bgra, dst.as_mut_ptr() as *mut u8);
+                out.set_len(total);
+            }
+            return out;
+        }
+    }
+    // SAFETY: swizzle_bgra_to_rgba_scalar writes every byte of dst[..bgra.len()].
+    unsafe {
+        swizzle_bgra_to_rgba_scalar(bgra, dst.as_mut_ptr() as *mut u8);
+        out.set_len(total);
+    }
+    out
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn swizzle_bgra_to_rgba_avx2(src: &[u8], dst: *mut u8) {
+    #[cfg(target_arch = "x86")]
+    use std::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::*;
+
+    let len = src.len();
+    let src_ptr = src.as_ptr();
+    // Shuffle each 4-byte pixel [B, G, R, A] -> [R, G, B, A] across both 128-bit lanes.
+    let shuf = _mm256_setr_epi8(
+        2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15,
+        2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15,
+    );
+    let alpha = _mm256_set1_epi32(0xFF00_0000_u32 as i32);
+    let mut i = 0usize;
+    while i + 32 <= len {
+        let v = _mm256_loadu_si256(src_ptr.add(i) as *const __m256i);
+        let rgba = _mm256_or_si256(_mm256_shuffle_epi8(v, shuf), alpha);
+        _mm256_storeu_si256(dst.add(i) as *mut __m256i, rgba);
+        i += 32;
+    }
+    swizzle_bgra_to_rgba_scalar(&src[i..], dst.add(i));
+}
+
+#[inline]
+unsafe fn swizzle_bgra_to_rgba_scalar(src: &[u8], mut dst: *mut u8) {
+    for px in src.chunks_exact(4) {
+        let v = u32::from_le_bytes([px[0], px[1], px[2], px[3]]);
+        let rgba = ((v & 0x00FF_0000) >> 16)
+            | (v & 0x0000_FF00)
+            | ((v & 0x0000_00FF) << 16)
+            | 0xFF00_0000;
+        let out = rgba.to_le_bytes();
+        std::ptr::copy_nonoverlapping(out.as_ptr(), dst, 4);
+        dst = dst.add(4);
+    }
+}
+
 impl FrameCache {
     pub fn clear(&mut self) {
         *self = Self::default();
@@ -73,33 +200,21 @@ impl FrameCache {
         if count == 0 || count > MAX_PADDED_FRAME_PIXELS || bgra.len() != count as usize * 4 {
             return Err("Invalid Liquid pixel buffer".into());
         }
-        // Most idle desktops are byte-identical. Compare in bulk before converting pixels.
-        // Keep the alpha-insensitive conversion below for GDI's reserved-alpha changes.
-        if self.key == Some(key) && self.source == bgra {
+        // Most idle desktops are byte-identical. Compare in bulk before checking RGB.
+        if self.key == Some(key)
+            && (self.source == bgra || bgra_rgb_equal(&self.source, bgra))
+        {
             return Ok(Vec::new());
         }
-        let mut changed = self.key != Some(key);
-        self.bytes.resize(FRAME_HEADER + bgra.len(), 0);
-        self.bytes[..4].copy_from_slice(b"LQ01");
-        self.bytes[4..8].copy_from_slice(&key.width.to_le_bytes());
-        self.bytes[8..12].copy_from_slice(&key.height.to_le_bytes());
-        // Ignore GDI's reserved alpha byte; desktop samples are opaque.
-        for (src, dst) in bgra
-            .chunks_exact(4)
-            .zip(self.bytes[FRAME_HEADER..].chunks_exact_mut(4))
-        {
-            let rgba = [src[2], src[1], src[0], 255];
-            changed |= dst != rgba;
-            dst.copy_from_slice(&rgba);
-        }
+        let encoded = encode_lq01_bgra(key, bgra);
         self.key = Some(key);
-        self.source.clear();
-        self.source.extend_from_slice(bgra);
-        Ok(if changed {
-            self.bytes.clone()
+        if self.source.len() == bgra.len() {
+            self.source.copy_from_slice(bgra);
         } else {
-            Vec::new()
-        })
+            self.source.clear();
+            self.source.extend_from_slice(bgra);
+        }
+        Ok(encoded)
     }
 }
 

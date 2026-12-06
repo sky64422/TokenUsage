@@ -128,19 +128,25 @@ impl NotchDrag {
             .map(|(_, edge)| edge)
     }
     fn closest_edge(&self, m: &MonitorArea, x: f64, y: f64) -> Option<NotchEdge> {
-        EDGE_ORDER
-            .into_iter()
-            .filter(|e| {
-                let d = edge_distance(m, *e, x, y);
-                let p = NotchPlacement {
-                    edge: *e,
-                    monitor_hint: Some(m.name.clone()),
-                    offset: 0.,
-                };
-                (0.0..=EDGE_ENTRY).contains(&d)
-                    && calculate_layout(m, &p, self.count, false, 100.).is_ok_and(|l| l.edge == *e)
-            })
-            .min_by(|a, b| edge_distance(m, *a, x, y).total_cmp(&edge_distance(m, *b, x, y)))
+        let mut best: Option<(NotchEdge, f64)> = None;
+        for e in EDGE_ORDER {
+            let d = edge_distance(m, e, x, y);
+            if !(0.0..=EDGE_ENTRY).contains(&d) {
+                continue;
+            }
+            if best.is_some_and(|(_, best_d)| d >= best_d) {
+                continue;
+            }
+            let p = NotchPlacement {
+                edge: e,
+                monitor_hint: Some(m.name.clone()),
+                offset: 0.,
+            };
+            if calculate_layout(m, &p, self.count, false, 100.).is_ok_and(|l| l.edge == e) {
+                best = Some((e, d));
+            }
+        }
+        best.map(|(e, _)| e)
     }
 }
 fn edge_distance(m: &MonitorArea, edge: NotchEdge, x: f64, y: f64) -> f64 {

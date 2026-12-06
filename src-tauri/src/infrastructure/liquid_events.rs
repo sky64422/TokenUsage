@@ -1,16 +1,37 @@
 //! Window-event hints for the GDI backdrop; the heartbeat covers pixel-only changes.
 use super::liquid_capture::FrameKey;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex, OnceLock,
+};
+use std::time::Instant;
 use tauri::Emitter;
 
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+static EPOCH: OnceLock<Instant> = OnceLock::new();
+static LAST_FRAME_NOTIFY_MS: AtomicU64 = AtomicU64::new(0);
+const FRAME_NOTIFY_MIN_MS: u64 = 12;
 
-/// Pixel-only WGC changes use the existing coalesced renderer hint.
+/// Pixel-only WGC changes use the existing coalesced renderer hint, rate-limited
+/// on the native side so high-refresh monitors do not flood IPC faster than ~60 Hz.
 pub fn notify_frame() {
-    if let Some(app) = APP.get() {
-        if let Err(error) = app.emit("liquid-backdrop-changed", ()) {
-            eprintln!("Liquid frame event: {error}");
-        }
+    let Some(app) = APP.get() else {
+        return;
+    };
+    let origin = EPOCH.get_or_init(Instant::now);
+    let now_ms = origin.elapsed().as_millis() as u64 + 1;
+    let prev = LAST_FRAME_NOTIFY_MS.load(Ordering::Relaxed);
+    if prev != 0 && now_ms.saturating_sub(prev) < FRAME_NOTIFY_MIN_MS {
+        return;
+    }
+    if LAST_FRAME_NOTIFY_MS
+        .compare_exchange(prev, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    if let Err(error) = app.emit("liquid-backdrop-changed", ()) {
+        eprintln!("Liquid frame event: {error}");
     }
 }
 
@@ -113,12 +134,7 @@ mod platform {
                 watcher.previous.insert(hwnd.0 as isize, rect);
             }
             let state = watcher.app.state::<crate::state::AppHandleState>();
-            if !state.core.is_visible()
-                || !matches!(
-                    state.core.get_state().settings.theme,
-                    crate::domain::types::AppTheme::Glass | crate::domain::types::AppTheme::Liquid
-                )
-            {
+            if !state.core.is_live_glass_visible() {
                 return;
             }
             let Ok(regions) = REGIONS.lock() else {

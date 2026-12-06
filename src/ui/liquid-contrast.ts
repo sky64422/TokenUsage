@@ -13,15 +13,20 @@ const LIGHT_LEAVE = .56;
 
 /** Separate thresholds avoid flickering near the bright/dark boundary. */
 export function liquidContrast(pixels: Uint8ClampedArray, previous = "dark"): string {
-  const values: number[] = [];
-  const stride = Math.max(1, Math.floor(pixels.length / 4 / MAX_SAMPLES)) * 4;
-  for (let index = 0; index < pixels.length; index += stride) {
-    values.push((pixels[index] * .2126 + pixels[index + 1] * .7152 + pixels[index + 2] * .0722) / 255);
+  const len = pixels.length;
+  if (!len) return previous;
+  const threshold = previous === "light" ? LIGHT_LEAVE : LIGHT_ENTER;
+  const stride = Math.max(1, Math.floor(len / 4 / MAX_SAMPLES)) * 4;
+  let total = 0;
+  let bright = 0;
+  for (let index = 0; index < len; index += stride) {
+    total++;
+    const luma = (pixels[index] * .2126 + pixels[index + 1] * .7152 + pixels[index + 2] * .0722) / 255;
+    if (luma >= threshold) bright++;
   }
-  if (!values.length) return previous;
-  values.sort((a, b) => a - b);
-  const median = values[Math.floor(values.length / 2)];
-  return median >= (previous === "light" ? LIGHT_LEAVE : LIGHT_ENTER) ? "light" : "dark";
+  if (!total) return previous;
+  // Sorted[floor(total / 2)] >= threshold iff at least (total - floor(total / 2)) samples are >= threshold.
+  return bright >= total - Math.floor(total / 2) ? "light" : "dark";
 }
 
 /** Samples painted empty margins, never feeds captured pixels into the material. */

@@ -24,6 +24,7 @@ interface SurfaceLayer {
   surface: HTMLElement;
   layer: HTMLDivElement;
   canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D | null;
   filter: SVGFilterElement;
   key: string;
   mappedKey: string;
@@ -31,7 +32,9 @@ interface SurfaceLayer {
   generation: number;
   effect: string;
   scratch: HTMLCanvasElement | null;
+  scratchCtx: CanvasRenderingContext2D | null;
   padding: number;
+  lastWash: string;
 }
 
 interface CapturedFrame {
@@ -86,7 +89,10 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
 
     const effect = "";
     canvas.style.filter = effect;
-    return { surface, layer, canvas, filter, key: "", mappedKey: "", slot: index, generation: 0, effect, scratch: null, padding: 0 };
+    return {
+      surface, layer, canvas, ctx: null, filter, key: "", mappedKey: "", slot: index, generation: 0,
+      effect, scratch: null, scratchCtx: null, padding: 0, lastWash: "",
+    };
   });
 
   let enabled = false, destroyed = false, nativeVisible = true;
@@ -95,10 +101,12 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
   let lastEventRefresh = -Infinity;
   let lastCaptureAt = -Infinity;
   let eventTimer: ReturnType<typeof setTimeout> | undefined;
+  let blurTimer: ReturnType<typeof setTimeout> | undefined;
 
   const clear = (releaseBuffers = false) => entries.forEach(entry => {
     entry.layer.hidden = true;
     entry.generation++;
+    entry.lastWash = "";
     delete entry.surface.dataset.contrast;
     if (!releaseBuffers) return;
     entry.key = "";
@@ -109,6 +117,7 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
     if (entry.scratch) {
       entry.scratch.width = entry.scratch.height = 0;
       entry.scratch = null;
+      entry.scratchCtx = null;
     }
   });
 
@@ -134,16 +143,25 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
           mapFor(entry, logicalWidth, logicalHeight);
           entry.mappedKey = key;
         }
-        const ctx = entry.canvas.getContext("2d", { alpha: false })!;
+        const ctx = entry.ctx ?? (entry.ctx = entry.canvas.getContext("2d", { alpha: false }));
+        if (!ctx) return;
         const image = new ImageData(pixels, width, height);
 
         if (materialTheme === "glass") {
-          entry.layer.style.setProperty("--liquid-wash", liquidWash(pixels).toFixed(3));
+          const wash = liquidWash(pixels).toFixed(3);
+          if (wash !== entry.lastWash) {
+            entry.lastWash = wash;
+            entry.layer.style.setProperty("--liquid-wash", wash);
+          }
         } else if (materialTheme === "liquid") {
-          entry.surface.dataset.contrast = liquidContrast(pixels, entry.surface.dataset.contrast);
+          const prevContrast = entry.surface.dataset.contrast;
+          const nextContrast = liquidContrast(pixels, prevContrast);
+          if (nextContrast !== prevContrast) {
+            entry.surface.dataset.contrast = nextContrast;
+          }
         }
 
-        if (!entry.padding && width === entry.canvas.width && height === entry.canvas.height) {
+        if (width === entry.canvas.width && height === entry.canvas.height) {
           ctx.putImageData(image, 0, 0);
         } else {
           const scratch = entry.scratch ?? (entry.scratch = document.createElement("canvas"));
@@ -151,16 +169,17 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
             scratch.width = width;
             scratch.height = height;
           }
-          scratch.getContext("2d", { alpha: false })!.putImageData(image, 0, 0);
+          const sctx = entry.scratchCtx ?? (entry.scratchCtx = scratch.getContext("2d", { alpha: false }));
+          sctx!.putImageData(image, 0, 0);
           // The native image includes real desktop pixels around the blur footprint.
           ctx.drawImage(scratch, 0, 0, width, height, 0, 0, entry.canvas.width, entry.canvas.height);
         }
-        entry.layer.hidden = false;
+        if (entry.layer.hidden) entry.layer.hidden = false;
         painted = true;
       });
 
       if (painted) {
-        shell.dataset.liquidStatus = "ready";
+        if (shell.dataset.liquidStatus !== "ready") shell.dataset.liquidStatus = "ready";
         lastChangedAt = now;
       }
     },
@@ -217,8 +236,10 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
     logCaptureEvent("FOCUS", "liquid window blur");
     lastChangedAt = 0;
     void invoke("release_liquid_backdrop");
-    setTimeout(() => {
-      if (enabled && nativeVisible && !document.hidden) {
+    clearTimeout(blurTimer);
+    blurTimer = setTimeout(() => {
+      blurTimer = undefined;
+      if (!destroyed && enabled && nativeVisible && !document.hidden) {
         lastChangedAt = performance.now();
         loop.refresh();
       }
@@ -417,6 +438,7 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
     destroy() {
       destroyed = true;
       clearTimeout(eventTimer);
+      clearTimeout(blurTimer);
       loop.destroy();
       observer.disconnect();
       events.abort();

@@ -1,6 +1,6 @@
 //! HTTP + short cache for Claude OAuth usage (excluded from coverage gate).
 
-use super::http::{check_usage_http, TtlBodyCache};
+use super::http::{check_usage_http, shared_client, TtlBodyCache};
 use std::time::Duration;
 
 static CACHE: TtlBodyCache = TtlBodyCache::new(45);
@@ -13,14 +13,12 @@ pub fn get_usage_json(access_token: &str) -> Result<String, String> {
         return Ok(body);
     }
 
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent("claude-cli/token-usage")
-        .build()
-        .map_err(|e| format!("http client: {e}"))?;
+    let client = shared_client()?;
 
     let resp = client
         .get(USAGE_URL)
+        .timeout(Duration::from_secs(15))
+        .header("User-Agent", "claude-cli/token-usage")
         .header("Authorization", format!("Bearer {access_token}"))
         .header("Content-Type", "application/json")
         .header("Accept", "application/json")
@@ -48,11 +46,7 @@ pub fn refresh_access_token(
     client_id: &str,
     refresh_token: &str,
 ) -> Result<RefreshedTokens, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .user_agent("claude-cli/token-usage")
-        .build()
-        .map_err(|e| format!("http client: {e}"))?;
+    let client = shared_client()?;
 
     let body = serde_json::json!({
         "grant_type": "refresh_token",
@@ -62,6 +56,8 @@ pub fn refresh_access_token(
 
     let resp = client
         .post(TOKEN_URL)
+        .timeout(Duration::from_secs(30))
+        .header("User-Agent", "claude-cli/token-usage")
         .header("Content-Type", "application/json")
         .header("Accept", "application/json")
         .json(&body)

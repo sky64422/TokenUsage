@@ -321,10 +321,18 @@ export function mountSettingsPanel(
   const opacityRange = root.querySelector("#opacity-range") as HTMLInputElement;
   const opacityVal = root.querySelector("#opacity-val") as HTMLElement;
   const opacityMeter = root.querySelector(".opacity-meter") as HTMLElement;
+  const opacityTicks = [...opacityMeter.querySelectorAll<HTMLElement>(".opacity-tick")];
   const updateBtn = root.querySelector("#btn-check-update") as HTMLButtonElement;
+  const scrollEl = root.querySelector<HTMLElement>(".settings-scroll");
+  const headerEl = root.querySelector<HTMLElement>(".settings-header");
+  const tabsEl = root.querySelector<HTMLElement>(".settings-tabs");
+  const tabPanelEls = [...root.querySelectorAll<HTMLElement>(".settings-tab-panel")];
 
+  let lastOpacitySnapped = -1;
   const paintOpacity = (pct: number) => {
     const snapped = snapOpacityPct(pct);
+    if (snapped === lastOpacitySnapped) return;
+    lastOpacitySnapped = snapped;
     const o = pctToOpacity(snapped);
     const step = opacityStepIndex(snapped);
     opacityRange.value = String(snapped);
@@ -332,8 +340,7 @@ export function mountSettingsPanel(
     opacityMeter.style.setProperty("--opacity-fill", `${meterFillPct(snapped)}%`);
     opacityMeter.dataset.step = String(step);
 
-    const ticks = opacityMeter.querySelectorAll<HTMLElement>(".opacity-tick");
-    ticks.forEach((tick, idx) => {
+    opacityTicks.forEach((tick, idx) => {
       const on = idx < step;
       tick.classList.toggle("is-on", on);
       tick.classList.toggle("is-current", idx === step - 1 && step > 0);
@@ -611,23 +618,34 @@ export function mountSettingsPanel(
     },
     getContentHeight(scale: number = 1): number {
       const detail = root.closest<HTMLElement>(".notch-detail");
-      const scroll = root.querySelector<HTMLElement>(".settings-scroll");
-      const header = root.querySelector<HTMLElement>(".settings-header");
-      const tabs = root.querySelector<HTMLElement>(".settings-tabs");
-      if (!detail?.offsetHeight || !scroll || !header || !tabs) return Math.round(SETTINGS_PANEL_HEIGHT * scale);
+      if (!detail?.offsetHeight || !scrollEl || !headerEl || !tabsEl) {
+        return Math.round(SETTINGS_PANEL_HEIGHT * scale);
+      }
 
+      // Unhide all panels in one batch so measuring all 3 tabs + chrome takes
+      // a single forced layout pass instead of 5 separate reflows.
+      const saved = tabPanelEls.map((panel) => ({
+        panel,
+        hidden: panel.hidden,
+        flex: panel.style.flex,
+        minHeight: panel.style.minHeight,
+      }));
       let tallest = 0;
-      for (const panel of root.querySelectorAll<HTMLElement>(".settings-tab-panel")) {
-        const hidden = panel.hidden;
-        const { flex, minHeight } = panel.style;
-        try {
-          // Measure intrinsic content, not the height stretched by the current tab.
-          // Restore synchronously so inactive tabs never paint or receive input.
+      let headerHeight = 0;
+      let tabsHeight = 0;
+      try {
+        for (const { panel } of saved) {
           panel.hidden = false;
           panel.style.flex = "none";
           panel.style.minHeight = "0";
+        }
+        for (const { panel } of saved) {
           tallest = Math.max(tallest, panel.offsetHeight);
-        } finally {
+        }
+        headerHeight = headerEl.offsetHeight;
+        tabsHeight = tabsEl.offsetHeight;
+      } finally {
+        for (const { panel, hidden, flex, minHeight } of saved) {
           panel.hidden = hidden;
           panel.style.flex = flex;
           panel.style.minHeight = minHeight;
@@ -635,15 +653,24 @@ export function mountSettingsPanel(
       }
       // A short previous quota card can squeeze the scroll viewport to zero.
       // Measure chrome directly instead of subtracting that constrained viewport.
-      const chrome = [detail, sheet, scroll, header, tabs].reduce((total, element) => {
-        const style = getComputedStyle(element);
+      const sheetStyle = getComputedStyle(sheet);
+      let chrome = 0;
+      for (const [element, fixedHeight, preStyle] of [
+        [detail, null, null],
+        [sheet, null, sheetStyle],
+        [scrollEl, null, null],
+        [headerEl, headerHeight, null],
+        [tabsEl, tabsHeight, null],
+      ] as const) {
+        const style = preStyle ?? getComputedStyle(element);
         const margins = parseFloat(style.marginTop) + parseFloat(style.marginBottom);
-        const height = element === header || element === tabs ? element.offsetHeight
+        const height = fixedHeight !== null
+          ? fixedHeight
           : parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
             + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
-        return total + height + margins;
-      }, 0);
-      const gaps = (parseFloat(getComputedStyle(sheet).rowGap) || 0) * (sheet.children.length - 1);
+        chrome += height + margins;
+      }
+      const gaps = (parseFloat(sheetStyle.rowGap) || 0) * (sheet.children.length - 1);
       return Math.ceil(tallest + chrome + gaps);
     },
   };

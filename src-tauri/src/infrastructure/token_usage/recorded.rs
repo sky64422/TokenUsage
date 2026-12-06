@@ -3,19 +3,13 @@ use crate::domain::token_usage::{retention_start, TokenCounts, TokenLedger};
 use crate::domain::types::ProviderId;
 use chrono::{DateTime, Local};
 use serde::Deserialize;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 const MAX_IDENTIFIER_BYTES: usize = 128;
 const MAX_MODEL_BYTES: usize = 96;
 const MAX_MODELS_PER_TURN: usize = 64;
 const GROK_SESSION_UPDATE: &str = "_x.ai/session/update";
-
-#[derive(Deserialize)]
-struct Header {
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    method: Option<String>,
-}
 
 pub(super) fn ingest(
     provider: ProviderId,
@@ -28,18 +22,13 @@ pub(super) fn ingest(
     if line.iter().all(u8::is_ascii_whitespace) {
         return Ok(());
     }
-    let header: Header = serde_json::from_slice(line).map_err(|_| ())?;
     match provider {
-        ProviderId::Agy if header.kind.as_deref() == Some("PLANNER_RESPONSE") => {
-            agy(line, scope, owner, ledger, now)
-        }
-        ProviderId::Claude if header.kind.as_deref() == Some("assistant") => {
-            claude(line, owner, ledger, now)
-        }
-        ProviderId::Grok if header.method.as_deref() == Some(GROK_SESSION_UPDATE) => {
-            grok(line, owner, ledger, now)
-        }
-        _ => Ok(()),
+        ProviderId::Agy => agy(line, scope, owner, ledger, now),
+        ProviderId::Claude => claude(line, owner, ledger, now),
+        ProviderId::Grok => grok(line, owner, ledger, now),
+        _ => serde_json::from_slice::<serde::de::IgnoredAny>(line)
+            .map(|_| ())
+            .map_err(|_| ()),
     }
 }
 
@@ -112,20 +101,33 @@ fn valid_counts(counts: TokenCounts) -> Result<TokenCounts, ()> {
 }
 
 #[derive(Deserialize)]
-struct AgyHeader {
-    status: Option<String>,
-    source: Option<String>,
+struct AgyHeader<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    status: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    source: Option<Cow<'a, str>>,
 }
 
 #[derive(Deserialize)]
-struct AgyRecord {
+struct AgyLine<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    status: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    source: Option<Cow<'a, str>>,
     step_index: Option<u64>,
-    created_at: Option<String>,
+    #[serde(borrow)]
+    created_at: Option<Cow<'a, str>>,
     input_tokens: Option<u64>,
     cache_read_tokens: Option<u64>,
     output_tokens: Option<u64>,
-    model: Option<String>,
-    model_name: Option<String>,
+    #[serde(borrow)]
+    model: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    model_name: Option<Cow<'a, str>>,
 }
 
 fn agy(
@@ -135,20 +137,38 @@ fn agy(
     ledger: &mut TokenLedger,
     now: DateTime<Local>,
 ) -> Result<(), ()> {
-    let header: AgyHeader = serde_json::from_slice(line).map_err(|_| ())?;
-    if header.status.as_deref() != Some("DONE") || header.source.as_deref() != Some("MODEL") {
+    let record: AgyLine<'_> = match serde_json::from_slice(line) {
+        Ok(record) => record,
+        Err(_) => {
+            // Non-matching lines may carry incompatible types in unused fields; validate JSON.
+            let header: AgyHeader<'_> = serde_json::from_slice(line).map_err(|_| ())?;
+            if header.kind.as_deref() != Some("PLANNER_RESPONSE")
+                || header.status.as_deref() != Some("DONE")
+                || header.source.as_deref() != Some("MODEL")
+            {
+                return Ok(());
+            }
+            return Err(());
+        }
+    };
+    if record.kind.as_deref() != Some("PLANNER_RESPONSE")
+        || record.status.as_deref() != Some("DONE")
+        || record.source.as_deref() != Some("MODEL")
+    {
         return Ok(());
     }
-    let record: AgyRecord = serde_json::from_slice(line).map_err(|_| ())?;
     let at = timestamp(record.created_at.as_deref())?;
     if at.date_naive() < retention_start(now) {
         return Ok(());
     }
     let key = format!("{}:{}", identifier(scope)?, record.step_index.ok_or(())?);
-    if record.model.is_some() && record.model_name.is_some() && record.model != record.model_name {
+    if record.model.is_some()
+        && record.model_name.is_some()
+        && record.model.as_deref() != record.model_name.as_deref()
+    {
         return Err(());
     }
-    let model = model(record.model.or(record.model_name))?;
+    let model = model(record.model.or(record.model_name).map(Cow::into_owned))?;
     // AGY's input excludes cache reads; normalize to the shared inclusive input.
     let counts = valid_counts(TokenCounts {
         input: checked_sum(&[record.input_tokens, record.cache_read_tokens])?,
@@ -163,25 +183,35 @@ fn agy(
 }
 
 #[derive(Deserialize)]
-struct ClaudeHeader {
+struct ClaudeHeader<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Option<Cow<'a, str>>,
     #[serde(rename = "isApiErrorMessage")]
     api_error: Option<bool>,
 }
 
 #[derive(Deserialize)]
-struct ClaudeRecord {
-    timestamp: Option<String>,
-    #[serde(rename = "sessionId", alias = "session_id")]
-    session: Option<String>,
-    #[serde(rename = "requestId")]
-    request: Option<String>,
-    message: Option<ClaudeMessage>,
+struct ClaudeLine<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Option<Cow<'a, str>>,
+    #[serde(rename = "isApiErrorMessage")]
+    api_error: Option<bool>,
+    #[serde(borrow)]
+    timestamp: Option<Cow<'a, str>>,
+    #[serde(rename = "sessionId", alias = "session_id", borrow)]
+    session: Option<Cow<'a, str>>,
+    #[serde(rename = "requestId", borrow)]
+    request: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    message: Option<ClaudeMessage<'a>>,
 }
 
 #[derive(Deserialize)]
-struct ClaudeMessage {
-    id: Option<String>,
-    model: Option<String>,
+struct ClaudeMessage<'a> {
+    #[serde(borrow)]
+    id: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    model: Option<Cow<'a, str>>,
     usage: Option<ClaudeUsage>,
 }
 
@@ -199,11 +229,19 @@ fn claude(
     ledger: &mut TokenLedger,
     now: DateTime<Local>,
 ) -> Result<(), ()> {
-    let header: ClaudeHeader = serde_json::from_slice(line).map_err(|_| ())?;
-    if header.api_error == Some(true) {
+    let record: ClaudeLine<'_> = match serde_json::from_slice(line) {
+        Ok(record) => record,
+        Err(_) => {
+            let header: ClaudeHeader<'_> = serde_json::from_slice(line).map_err(|_| ())?;
+            if header.kind.as_deref() != Some("assistant") || header.api_error == Some(true) {
+                return Ok(());
+            }
+            return Err(());
+        }
+    };
+    if record.kind.as_deref() != Some("assistant") || record.api_error == Some(true) {
         return Ok(());
     }
-    let record: ClaudeRecord = serde_json::from_slice(line).map_err(|_| ())?;
     let message = record.message.ok_or(())?;
     if matches!(message.model.as_deref(), Some("<synthetic>" | "synthetic")) {
         return Ok(());
@@ -237,28 +275,35 @@ fn claude(
         owner,
         &format!("{session}:{response}"),
         at,
-        model(message.model)?,
+        model(message.model.map(Cow::into_owned))?,
         counts,
     );
     Ok(())
 }
 
 #[derive(Deserialize)]
-struct GrokEnvelope {
+struct GrokEnvelope<'a> {
+    #[serde(borrow)]
+    method: Option<Cow<'a, str>>,
     timestamp: Option<i64>,
-    params: Option<GrokParams>,
+    #[serde(borrow)]
+    params: Option<GrokParams<'a>>,
 }
 
 #[derive(Deserialize)]
-struct GrokParams {
-    #[serde(rename = "sessionId")]
-    session: Option<String>,
-    update: Option<GrokUpdate>,
+struct GrokParams<'a> {
+    #[serde(rename = "sessionId", borrow)]
+    session: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    update: Option<GrokUpdate<'a>>,
 }
 
 #[derive(Deserialize)]
-struct GrokUpdate {
-    prompt_id: Option<String>,
+struct GrokUpdate<'a> {
+    #[serde(rename = "sessionUpdate", borrow)]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    prompt_id: Option<Cow<'a, str>>,
     usage: Option<GrokUsage>,
 }
 
@@ -300,40 +345,60 @@ fn grok(
     ledger: &mut TokenLedger,
     now: DateTime<Local>,
 ) -> Result<(), ()> {
-    // Deserialize the discriminator separately so content updates need no usage schema.
     #[derive(Deserialize)]
-    struct UpdateHeader {
-        params: Option<ParamsHeader>,
+    struct UpdateHeader<'a> {
+        #[serde(borrow)]
+        method: Option<Cow<'a, str>>,
+        #[serde(borrow)]
+        params: Option<ParamsHeader<'a>>,
     }
     #[derive(Deserialize)]
-    struct ParamsHeader {
-        update: Option<KindHeader>,
+    struct ParamsHeader<'a> {
+        #[serde(borrow)]
+        update: Option<KindHeader<'a>>,
     }
     #[derive(Deserialize)]
-    struct KindHeader {
-        #[serde(rename = "sessionUpdate")]
-        kind: Option<String>,
+    struct KindHeader<'a> {
+        #[serde(rename = "sessionUpdate", borrow)]
+        kind: Option<Cow<'a, str>>,
     }
-    let header: UpdateHeader = serde_json::from_slice(line).map_err(|_| ())?;
-    if header
-        .params
-        .and_then(|p| p.update)
-        .and_then(|u| u.kind)
-        .as_deref()
-        != Some("turn_completed")
-    {
+    let record: GrokEnvelope<'_> = match serde_json::from_slice(line) {
+        Ok(record) => record,
+        Err(_) => {
+            // Non-turn_completed updates can have unrelated usage shapes; validate JSON.
+            let header: UpdateHeader<'_> = serde_json::from_slice(line).map_err(|_| ())?;
+            if header.method.as_deref() != Some(GROK_SESSION_UPDATE)
+                || header
+                    .params
+                    .and_then(|p| p.update)
+                    .and_then(|u| u.kind)
+                    .as_deref()
+                    != Some("turn_completed")
+            {
+                return Ok(());
+            }
+            return Err(());
+        }
+    };
+    if record.method.as_deref() != Some(GROK_SESSION_UPDATE) {
         return Ok(());
     }
-    let record: GrokEnvelope = serde_json::from_slice(line).map_err(|_| ())?;
+    let Some(params) = record.params else {
+        return Ok(());
+    };
+    let Some(update) = params.update else {
+        return Ok(());
+    };
+    if update.kind.as_deref() != Some("turn_completed") {
+        return Ok(());
+    }
     let at = DateTime::from_timestamp(record.timestamp.ok_or(())?, 0)
         .ok_or(())?
         .with_timezone(&Local);
     if at.date_naive() < retention_start(now) {
         return Ok(());
     }
-    let params = record.params.ok_or(())?;
     let session = identifier(params.session.as_deref().ok_or(())?)?;
-    let update = params.update.ok_or(())?;
     let prompt = identifier(update.prompt_id.as_deref().ok_or(())?)?;
     let usage = update.usage.ok_or(())?;
     let has_models = usage

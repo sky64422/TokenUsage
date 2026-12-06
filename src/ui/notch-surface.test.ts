@@ -73,4 +73,29 @@ describe("notch surface requests", () => {
     expect(sends).toBe(1);
     expect(painted).toEqual([]);
   });
+
+  it("coalesces superseded intermediate queued requests without sending them", async () => {
+    const resolvers: Array<(value: NotchLayout) => void> = [];
+    const heights: number[] = [];
+    const painted: NotchLayout[] = [];
+    const surface = createNotchSurface({
+      send: request => { heights.push(request.height); return new Promise(resolve => resolvers.push(resolve)); },
+      paint: value => painted.push(value), fail: error => { throw error; },
+    });
+    surface.request({ ...input, height: 100 });
+    const first = surface.settled();
+    await Promise.resolve();
+    surface.request({ ...input, height: 150 });
+    surface.request({ ...input, height: 200 });
+    const third = surface.settled();
+    surface.request({ ...input, height: 250 });
+    resolvers[0](layout);
+    await first;
+    await third;
+    expect(heights).toEqual([100, 250]);
+    const latest = { ...layout, detail: { x: 0, y: 0, width: 260, height: 250 } };
+    resolvers[1](latest);
+    await surface.settled();
+    expect(painted).toEqual([latest]);
+  });
 });

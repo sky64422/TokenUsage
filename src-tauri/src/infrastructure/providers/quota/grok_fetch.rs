@@ -1,6 +1,6 @@
 //! HTTP + short cache for Grok billing (excluded from coverage gate).
 
-use super::http::{check_usage_http, TtlBodyCache};
+use super::http::{check_usage_http, shared_client, TtlBodyCache};
 use std::time::Duration;
 
 static CACHE: TtlBodyCache = TtlBodyCache::new(15);
@@ -20,14 +20,12 @@ pub fn get_billing_json(
         return Ok(body);
     }
 
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .user_agent("TokenUsage/0.1 (personal quota; Grok OAuth)")
-        .build()
-        .map_err(|e| format!("http client: {e}"))?;
+    let client = shared_client()?;
 
     let mut req = client
         .get(BILLING_URL)
+        .timeout(Duration::from_secs(20))
+        .header("User-Agent", "TokenUsage/0.1 (personal quota; Grok OAuth)")
         .header("Authorization", format!("Bearer {access_token}"))
         .header("X-XAI-Token-Auth", "xai-grok-cli")
         .header("Accept", "application/json")
@@ -66,14 +64,12 @@ pub fn refresh_access_token(
         format!("{}/oauth2/token", issuer.trim_end_matches('/'))
     };
 
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .user_agent("TokenUsage/0.1")
-        .build()
-        .map_err(|e| format!("http client: {e}"))?;
+    let client = shared_client()?;
 
     let resp = client
         .post(&token_url)
+        .timeout(Duration::from_secs(20))
+        .header("User-Agent", "TokenUsage/0.1")
         .header("Accept", "application/json")
         .form(&[
             ("grant_type", "refresh_token"),

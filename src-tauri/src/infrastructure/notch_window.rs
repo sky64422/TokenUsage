@@ -181,62 +181,73 @@ pub fn apply(
         .filter(|drag| drag.motion.active)
         .map(|drag| &drag.motion.placement)
         .unwrap_or(&settings.notch);
-    let areas = match rt.drag.as_ref() {
-        Some(drag) => drag.monitors.clone(),
-        None => monitors(app)?,
+    let owned_areas;
+    let areas: &[MonitorArea] = match rt.drag.as_ref() {
+        Some(drag) => &drag.monitors,
+        None => {
+            owned_areas = monitors(app)?;
+            &owned_areas
+        }
     };
-    let monitor = crate::domain::notch::find_monitor(&areas, placement.monitor_hint.as_deref())
+    let monitor = crate::domain::notch::find_monitor(areas, placement.monitor_hint.as_deref())
         .ok_or("No monitor available")?;
     let count = settings.enabled_provider_ids().len();
+    let visible = state.core.is_visible();
     let layout = calculate_layout_full(
         monitor,
         placement,
         count,
         rt.expanded
             && !rt.drag.as_ref().is_some_and(|d| d.motion.active)
-            && state.core.is_visible(),
+            && visible,
         rt.height,
         rt.target,
-        rt.toast_active && state.core.is_visible(),
+        rt.toast_active && visible,
     )?;
     let changed = rt.layout.as_ref() != Some(&layout);
     if changed {
-        let win = super::window_ctl::main_window(app)?;
-        #[cfg(windows)]
-        {
-            use windows::Win32::{
-                Foundation::HWND,
-                UI::WindowsAndMessaging::{
-                    SetWindowPos, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER,
-                },
-            };
-            let hwnd = win.hwnd().map_err(|e| e.to_string())?;
-            // One native move+resize keeps the screen-edge contact fixed throughout.
-            unsafe {
-                SetWindowPos(
-                    HWND(hwnd.0),
-                    None,
+        let window_moved = rt
+            .layout
+            .as_ref()
+            .is_none_or(|prev| prev.window != layout.window);
+        if window_moved {
+            let win = super::window_ctl::main_window(app)?;
+            #[cfg(windows)]
+            {
+                use windows::Win32::{
+                    Foundation::HWND,
+                    UI::WindowsAndMessaging::{
+                        SetWindowPos, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER,
+                    },
+                };
+                let hwnd = win.hwnd().map_err(|e| e.to_string())?;
+                // One native move+resize keeps the screen-edge contact fixed throughout.
+                unsafe {
+                    SetWindowPos(
+                        HWND(hwnd.0),
+                        None,
+                        layout.window.x as i32,
+                        layout.window.y as i32,
+                        layout.window.width as i32,
+                        layout.window.height as i32,
+                        SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOCOPYBITS,
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                win.set_size(PhysicalSize::new(
+                    layout.window.width as u32,
+                    layout.window.height as u32,
+                ))
+                .map_err(|e| e.to_string())?;
+                win.set_position(PhysicalPosition::new(
                     layout.window.x as i32,
                     layout.window.y as i32,
-                    layout.window.width as i32,
-                    layout.window.height as i32,
-                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOCOPYBITS,
-                )
+                ))
                 .map_err(|e| e.to_string())?;
             }
-        }
-        #[cfg(not(windows))]
-        {
-            win.set_size(PhysicalSize::new(
-                layout.window.width as u32,
-                layout.window.height as u32,
-            ))
-            .map_err(|e| e.to_string())?;
-            win.set_position(PhysicalPosition::new(
-                layout.window.x as i32,
-                layout.window.y as i32,
-            ))
-            .map_err(|e| e.to_string())?;
         }
         let content_changed = match &rt.layout {
             Some(prev) => frontend_layout_changed(prev, &layout),
@@ -274,10 +285,15 @@ pub fn start(app: AppHandle) {
         let mut last_display_check = Instant::now();
         let mut last_error = String::new();
         loop {
-            let is_dragging = {
+            let (is_dragging, queue_drag) = {
                 let controller = app.state::<NotchController>();
-                let rt = controller.0.lock().expect("Notch lock poisoned");
-                rt.drag.is_some()
+                let mut rt = controller.0.lock().expect("Notch lock poisoned");
+                let dragging = rt.drag.is_some();
+                let queue = dragging && !rt.pump_pending;
+                if queue {
+                    rt.pump_pending = true;
+                }
+                (dragging, queue)
             };
             if !is_dragging && last_display_check.elapsed() >= DISPLAY_CHECK_INTERVAL {
                 last_display_check = Instant::now();
@@ -295,15 +311,6 @@ pub fn start(app: AppHandle) {
                     eprintln!("notch dispatch: {e}");
                 }
             }
-            let queue_drag = {
-                let controller = app.state::<NotchController>();
-                let mut rt = controller.0.lock().expect("Notch lock poisoned");
-                let queue = rt.drag.is_some() && !rt.pump_pending;
-                if queue {
-                    rt.pump_pending = true;
-                }
-                queue
-            };
             if queue_drag {
                 let handle = app.clone();
                 if let Err(e) = app.run_on_main_thread(move || {
@@ -327,46 +334,74 @@ pub fn start(app: AppHandle) {
                 }
             }
             if !is_dragging {
-                let result = (|| -> Result<(), String> {
-                    let win = super::window_ctl::main_window(&app)?;
-                    let pos = win.cursor_position().map_err(|e| e.to_string())?;
-                    let controller = app.state::<NotchController>();
-                    let mut rt = controller.0.lock().map_err(|_| "Notch lock poisoned")?;
-                    let inside = rt.layout.as_ref().is_some_and(|layout| {
-                        if rt.reveal.shown() {
-                            layout.hit(pos.x, pos.y)
-                        } else {
-                            folded_rect(layout).contains(pos.x, pos.y)
-                        }
-                    });
-                    let always_show = app
-                        .try_state::<AppHandleState>()
-                        .map(|s| s.core.get_state().settings.always_show_notch)
-                        .unwrap_or(false);
-                    let held = rt.expanded || rt.focused || rt.drag.is_some() || rt.toast_active || always_show;
-                    if let Some(shown) = rt.reveal.update(started.elapsed(), inside, held) {
-                        app.emit("notch-reveal", shown).map_err(|e| e.to_string())?;
-                    }
-                    // Folding changes input coverage, never HWND placement or size.
-                    let ignore = rt.drag.is_none()
-                        && rt.layout.as_ref().is_none_or(|layout| {
-                            if rt.reveal.shown() {
-                                !layout.hit(pos.x, pos.y)
+                let visible = app
+                    .try_state::<AppHandleState>()
+                    .map(|s| s.core.is_visible())
+                    .unwrap_or(true);
+                if visible {
+                    let result = (|| -> Result<(), String> {
+                        let win = super::window_ctl::main_window(&app)?;
+                        let pos = win.cursor_position().map_err(|e| e.to_string())?;
+                        let always_show = app
+                            .try_state::<AppHandleState>()
+                            .map(|s| s.core.always_show_notch())
+                            .unwrap_or(false);
+                        let (emit_shown, set_ignore) = {
+                            let controller = app.state::<NotchController>();
+                            let mut rt = controller.0.lock().map_err(|_| "Notch lock poisoned")?;
+                            let was_shown = rt.reveal.shown();
+                            let inside = rt.layout.as_ref().is_some_and(|layout| {
+                                if was_shown {
+                                    layout.hit(pos.x, pos.y)
+                                } else {
+                                    folded_rect(layout).contains(pos.x, pos.y)
+                                }
+                            });
+                            let held = rt.expanded
+                                || rt.focused
+                                || rt.drag.is_some()
+                                || rt.toast_active
+                                || always_show;
+                            let emit_shown = rt.reveal.update(started.elapsed(), inside, held);
+                            // Folding changes input coverage, never HWND placement or size.
+                            let ignore = if rt.drag.is_some() {
+                                false
+                            } else if emit_shown.is_none() {
+                                !inside
                             } else {
-                                !folded_rect(layout).contains(pos.x, pos.y)
+                                let now_shown = rt.reveal.shown();
+                                rt.layout.as_ref().is_none_or(|layout| {
+                                    if now_shown {
+                                        !layout.hit(pos.x, pos.y)
+                                    } else {
+                                        !folded_rect(layout).contains(pos.x, pos.y)
+                                    }
+                                })
+                            };
+                            let set_ignore = (ignore != rt.ignoring).then_some(ignore);
+                            if set_ignore.is_some() {
+                                rt.ignoring = ignore;
                             }
-                        });
-                    if ignore != rt.ignoring {
-                        win.set_ignore_cursor_events(ignore)
-                            .map_err(|e| e.to_string())?;
-                        rt.ignoring = ignore;
-                    }
-                    Ok(())
-                })();
-                if let Err(e) = result {
-                    if e != last_error {
-                        eprintln!("notch input: {e}");
-                        last_error = e;
+                            (emit_shown, set_ignore)
+                        };
+                        if let Some(shown) = emit_shown {
+                            app.emit("notch-reveal", shown).map_err(|e| e.to_string())?;
+                        }
+                        if let Some(ignore) = set_ignore {
+                            if let Err(e) = win.set_ignore_cursor_events(ignore) {
+                                if let Ok(mut rt) = app.state::<NotchController>().0.lock() {
+                                    rt.ignoring = !ignore;
+                                }
+                                return Err(e.to_string());
+                            }
+                        }
+                        Ok(())
+                    })();
+                    if let Err(e) = result {
+                        if e != last_error {
+                            eprintln!("notch input: {e}");
+                            last_error = e;
+                        }
                     }
                 }
             }
@@ -440,15 +475,13 @@ fn update_drag(app: &AppHandle, id: u64) -> Result<(), String> {
         }
         drag.last_pos = Some((pos.x, pos.y));
         let was_active = drag.motion.active;
-        let monitors = drag.monitors.clone();
-        drag.motion.update(&monitors, pos.x, pos.y)?;
+        drag.motion.update(&drag.monitors, pos.x, pos.y)?;
         let active = drag.motion.active;
-        let placement = drag.motion.placement.clone();
-        let notice = (!was_active && active).then_some(DragNotice {
+        let notice = (!was_active && active).then(|| DragNotice {
             id,
             active,
             finished: false,
-            placement,
+            placement: drag.motion.placement.clone(),
             error: None,
         });
         (notice, active)
@@ -502,7 +535,7 @@ fn complete_drag(
         error = Some(error.map_or(e.clone(), |first| format!("{first}; {e}")));
     }
     if let Ok(main) = super::window_ctl::main_window(app) {
-        let _ = crate::infrastructure::liquid_glass::release_liquid_backdrop(main.clone());
+        let _ = crate::infrastructure::liquid_glass::release_liquid_backdrop_sync(main.clone());
         let _ = yield_focus(&main, false);
     }
     app.emit(

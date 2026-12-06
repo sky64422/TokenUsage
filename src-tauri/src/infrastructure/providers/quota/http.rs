@@ -1,8 +1,26 @@
 //! Shared skip flag, body cache, and usage-HTTP status mapping.
 
 use reqwest::StatusCode;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+/// Shared pooled blocking HTTP client so vendor quota fetches reuse TLS config,
+/// connection pools, and the underlying Tokio runtime instead of creating a new
+/// client+runtime+thread on every request.
+pub fn shared_client() -> Result<&'static reqwest::blocking::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::blocking::Client::builder()
+                .pool_idle_timeout(Duration::from_secs(90))
+                .pool_max_idle_per_host(2)
+                .connect_timeout(Duration::from_secs(10))
+                .build()
+                .map_err(|e| format!("http client: {e}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
 
 pub fn skip_direct_quota() -> bool {
     std::env::var("TOKENUSAGE_SKIP_DIRECT_QUOTA")

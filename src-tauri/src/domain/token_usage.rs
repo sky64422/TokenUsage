@@ -2,8 +2,41 @@
 use super::types::{UsageWindow, WindowKind};
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
+
+#[derive(Default)]
+struct FxHasher(u64);
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        let mut h = self.0;
+        while bytes.len() >= 8 {
+            let word = u64::from_ne_bytes(bytes[..8].try_into().unwrap());
+            h = (h.rotate_left(5) ^ word).wrapping_mul(K);
+            bytes = &bytes[8..];
+        }
+        if bytes.len() >= 4 {
+            let word = u32::from_ne_bytes(bytes[..4].try_into().unwrap()) as u64;
+            h = (h.rotate_left(5) ^ word).wrapping_mul(K);
+            bytes = &bytes[4..];
+        }
+        for &b in bytes {
+            h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(K);
+        }
+        self.0 = h;
+    }
+}
+
+type FxHashSet<T> = HashSet<T, BuildHasherDefault<FxHasher>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -106,6 +139,7 @@ struct Contribution {
     key: String,
     event: Option<String>,
     at: DateTime<Local>,
+    date: NaiveDate,
     model: Option<String>,
     counts: TokenCounts,
 }
@@ -129,6 +163,7 @@ pub struct TokenLedger {
     files: BTreeMap<String, BTreeMap<String, Contribution>>,
     lineage: BTreeMap<String, String>,
     records: usize,
+    event_records: usize,
     limit: usize,
     excluded_through: Option<NaiveDate>,
     revision: u64,
@@ -145,6 +180,34 @@ struct SummaryCache {
     snapshot: TokenUsageSnapshot,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModelFilter {
+    Any,
+    Gemini,
+    Argon,
+    ClaudeOrGpt,
+    ClaudeOpus,
+    ClaudeSonnet,
+    Reject,
+}
+
+fn starts_with_ci(s: &str, prefix: &str) -> bool {
+    s.len() >= prefix.len()
+        && s.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
+fn contains_ci(haystack: &str, needle: &str) -> bool {
+    let n = needle.as_bytes();
+    let h = haystack.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    if h.len() < n.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
 #[derive(Clone, PartialEq)]
 struct RecordedWindow {
     kind: WindowKind,
@@ -152,19 +215,56 @@ struct RecordedWindow {
     start: DateTime<Local>,
     group: Option<String>,
     label: Option<String>,
+    filter: ModelFilter,
 }
 impl RecordedWindow {
+    fn new(
+        kind: WindowKind,
+        reset: DateTime<Local>,
+        start: DateTime<Local>,
+        group: Option<String>,
+        label: Option<String>,
+    ) -> Self {
+        let filter = match group.as_deref() {
+            Some(g) if g.eq_ignore_ascii_case("gemini") => ModelFilter::Gemini,
+            Some(g) if g.eq_ignore_ascii_case("argon") => ModelFilter::Argon,
+            Some(g)
+                if g.eq_ignore_ascii_case("claude")
+                    || g.eq_ignore_ascii_case("claude/gpt")
+                    || g.eq_ignore_ascii_case("claude and gpt") =>
+            {
+                ModelFilter::ClaudeOrGpt
+            }
+            Some(_) => ModelFilter::Reject,
+            None => match label.as_deref() {
+                Some(l) if starts_with_ci(l, "opus ") => ModelFilter::ClaudeOpus,
+                Some(l) if starts_with_ci(l, "sonnet ") => ModelFilter::ClaudeSonnet,
+                _ => ModelFilter::Any,
+            },
+        };
+        Self {
+            kind,
+            reset,
+            start,
+            group,
+            label,
+            filter,
+        }
+    }
+
+    #[inline]
     fn matches_model(&self, model: Option<&str>) -> bool {
-        let model = model.unwrap_or("").to_ascii_lowercase();
-        let label = self.label.as_deref().unwrap_or("").to_ascii_lowercase();
-        match self.group.as_deref().map(str::to_ascii_lowercase).as_deref() {
-            Some("gemini") => model.starts_with("gemini-") && !model.contains("argon"),
-            Some("argon") => model.contains("argon"),
-            Some("claude" | "claude/gpt" | "claude and gpt") => model.starts_with("claude-") || model.starts_with("gpt-"),
-            Some(_) => false,
-            None if label.starts_with("opus ") => model.starts_with("claude-") && model.contains("opus"),
-            None if label.starts_with("sonnet ") => model.starts_with("claude-") && model.contains("sonnet"),
-            None => true,
+        let m = model.unwrap_or("");
+        match self.filter {
+            ModelFilter::Any => true,
+            ModelFilter::Reject => false,
+            ModelFilter::Gemini => starts_with_ci(m, "gemini-") && !contains_ci(m, "argon"),
+            ModelFilter::Argon => contains_ci(m, "argon"),
+            ModelFilter::ClaudeOrGpt => {
+                starts_with_ci(m, "claude-") || starts_with_ci(m, "gpt-")
+            }
+            ModelFilter::ClaudeOpus => starts_with_ci(m, "claude-") && contains_ci(m, "opus"),
+            ModelFilter::ClaudeSonnet => starts_with_ci(m, "claude-") && contains_ci(m, "sonnet"),
         }
     }
 }
@@ -174,6 +274,7 @@ impl Default for TokenLedger {
             files: BTreeMap::new(),
             lineage: BTreeMap::new(),
             records: 0,
+            event_records: 0,
             limit: MAX_RETAINED_RECORDS,
             excluded_through: None,
             revision: 0,
@@ -187,6 +288,10 @@ impl TokenLedger {
     pub fn remove_owner(&mut self, owner: &str) {
         if let Some(rows) = self.files.remove(owner) {
             self.records -= rows.len();
+            if self.event_records > 0 {
+                let removed_events = rows.values().filter(|r| r.event.is_some()).count();
+                self.event_records -= removed_events;
+            }
             self.revision = self.revision.wrapping_add(1);
         }
     }
@@ -201,22 +306,31 @@ impl TokenLedger {
         }
     }
 
-    fn logical_key(&self, key: &str) -> String {
+    #[inline]
+    fn logical_key<'a>(&self, key: &'a str) -> Cow<'a, str> {
+        if self.lineage.is_empty() {
+            return Cow::Borrowed(key);
+        }
         let Some((session, rest)) = key.split_once(':') else {
-            return key.into();
+            return Cow::Borrowed(key);
         };
-        let mut root = session;
-        let mut seen = HashSet::new();
-        for _ in 0..MAX_LINEAGE_DEPTH {
-            if !seen.insert(root) {
+        let Some(first_parent) = self.lineage.get(session) else {
+            return Cow::Borrowed(key);
+        };
+        let mut root = first_parent.as_str();
+        let mut seen = Vec::with_capacity(4);
+        seen.push(session);
+        for _ in 1..MAX_LINEAGE_DEPTH {
+            if seen.contains(&root) {
                 break;
             }
+            seen.push(root);
             let Some(parent) = self.lineage.get(root) else {
                 break;
             };
-            root = parent;
+            root = parent.as_str();
         }
-        format!("{root}:{rest}")
+        Cow::Owned(format!("{root}:{rest}"))
     }
 
     pub fn upsert(
@@ -227,34 +341,92 @@ impl TokenLedger {
         model: Option<String>,
         counts: TokenCounts,
     ) {
-        let exists = self
-            .files
-            .get(owner)
-            .is_some_and(|rows| rows.contains_key(key));
-        if !exists && self.records >= self.limit {
-            // Preserve missing coverage until its latest event date expires,
-            // including future records; freeing a slot cannot recover a lost row.
-            let date = at.date_naive();
-            let excluded_through = Some(self.excluded_through.map_or(date, |old| old.max(date)));
-            if self.excluded_through != excluded_through {
-                self.excluded_through = excluded_through;
-                self.revision = self.revision.wrapping_add(1);
+        self.upsert_inner(owner, key, None, at, model, counts);
+    }
+
+    fn upsert_inner(
+        &mut self,
+        owner: &str,
+        key: &str,
+        event: Option<&str>,
+        at: DateTime<Local>,
+        model: Option<String>,
+        counts: TokenCounts,
+    ) {
+        if let Some(rows) = self.files.get_mut(owner) {
+            if let Some(existing) = rows.get_mut(key) {
+                let changed = existing.at != at
+                    || existing.model != model
+                    || existing.counts != counts
+                    || existing.event.as_deref() != event;
+                if changed {
+                    if existing.event.is_some() && event.is_none() {
+                        self.event_records -= 1;
+                    } else if existing.event.is_none() && event.is_some() {
+                        self.event_records += 1;
+                    }
+                    existing.event = event.map(str::to_owned);
+                    existing.at = at;
+                    existing.date = at.date_naive();
+                    existing.model = model;
+                    existing.counts = counts;
+                    self.revision = self.revision.wrapping_add(1);
+                }
+                return;
             }
+            if self.records >= self.limit {
+                self.record_exclusion(at);
+                return;
+            }
+            self.records += 1;
+            if event.is_some() {
+                self.event_records += 1;
+            }
+            rows.insert(
+                key.to_owned(),
+                Contribution {
+                    key: key.to_owned(),
+                    event: event.map(str::to_owned),
+                    at,
+                    date: at.date_naive(),
+                    model,
+                    counts,
+                },
+            );
+            self.revision = self.revision.wrapping_add(1);
             return;
         }
-        if !exists {
-            self.records += 1;
+        if self.records >= self.limit {
+            self.record_exclusion(at);
+            return;
         }
-        let contribution = Contribution {
-            key: key.into(),
-            event: None,
-            at,
-            model,
-            counts,
-        };
-        let rows = self.files.entry(owner.into()).or_default();
-        if rows.get(key) != Some(&contribution) {
-            rows.insert(key.into(), contribution);
+        self.records += 1;
+        if event.is_some() {
+            self.event_records += 1;
+        }
+        let mut rows = BTreeMap::new();
+        rows.insert(
+            key.to_owned(),
+            Contribution {
+                key: key.to_owned(),
+                event: event.map(str::to_owned),
+                at,
+                date: at.date_naive(),
+                model,
+                counts,
+            },
+        );
+        self.files.insert(owner.to_owned(), rows);
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn record_exclusion(&mut self, at: DateTime<Local>) {
+        // Preserve missing coverage until its latest event date expires,
+        // including future records; freeing a slot cannot recover a lost row.
+        let date = at.date_naive();
+        let excluded_through = Some(self.excluded_through.map_or(date, |old| old.max(date)));
+        if self.excluded_through != excluded_through {
+            self.excluded_through = excluded_through;
             self.revision = self.revision.wrapping_add(1);
         }
     }
@@ -271,10 +443,18 @@ impl TokenLedger {
             return;
         }
         self.pruned_through = Some(oldest);
+        let mut removed_events = 0usize;
         self.files.retain(|_, rows| {
-            rows.retain(|_, r| r.at.date_naive() >= oldest);
+            rows.retain(|_, r| {
+                let keep = r.date >= oldest;
+                if !keep && r.event.is_some() {
+                    removed_events += 1;
+                }
+                keep
+            });
             !rows.is_empty()
         });
+        self.event_records -= removed_events;
         let previous = self.records;
         self.records = self.files.values().map(BTreeMap::len).sum();
         if previous != self.records {
@@ -286,20 +466,26 @@ impl TokenLedger {
     pub fn replace_event(&mut self, owner: &str, event: &str, at: DateTime<Local>, rows: Vec<(Option<String>, TokenCounts)>) {
         let prefix = format!("{event}:");
         if let Some(existing) = self.files.get_mut(owner) {
-            let keys: Vec<_> = existing.range(prefix.clone()..).take_while(|(key, _)| key.starts_with(&prefix))
-                .map(|(key, _)| key.clone()).collect();
+            let keys: Vec<_> = existing
+                .range(prefix.clone()..)
+                .take_while(|(key, _)| key.starts_with(&prefix))
+                .map(|(key, _)| key.clone())
+                .collect();
             if !keys.is_empty() {
                 self.records -= keys.len();
                 self.revision = self.revision.wrapping_add(1);
-                for key in keys { existing.remove(&key); }
+                for key in keys {
+                    if let Some(old) = existing.remove(&key) {
+                        if old.event.is_some() {
+                            self.event_records -= 1;
+                        }
+                    }
+                }
             }
         }
         for (model, counts) in rows {
             let key = format!("{prefix}{}", model.as_deref().unwrap_or(""));
-            self.upsert(owner, &key, at, model, counts);
-            if let Some(record) = self.files.get_mut(owner).and_then(|records| records.get_mut(&key)) {
-                record.event = Some(event.into());
-            }
+            self.upsert_inner(owner, &key, Some(event), at, model, counts);
         }
     }
 
@@ -310,15 +496,11 @@ impl TokenLedger {
         windows: &[UsageWindow],
     ) -> TokenUsageSnapshot {
         let requested_status = status;
+        let now_date = now.date_naive();
         let oldest = retention_start(now);
         let first_30d_date = recent_30d_start(now);
         let first_week_date = week_start(now);
-        let mut today = BTreeMap::<Option<String>, TokenCounts>::new();
-        let mut yesterday = BTreeMap::<Option<String>, TokenCounts>::new();
-        let yesterday_date = now.date_naive() - chrono::Duration::days(1);
-        let mut daily = BTreeMap::<NaiveDate, BTreeMap<Option<String>, TokenCounts>>::new();
-        let mut week = BTreeMap::<Option<String>, TokenCounts>::new();
-        let mut month = BTreeMap::<Option<String>, TokenCounts>::new();
+        let yesterday_date = now_date - chrono::Duration::days(1);
         let mut window_models: Vec<_> = windows
             .iter()
             .filter_map(|window| {
@@ -334,13 +516,19 @@ impl TokenLedger {
                 if reset <= now || start > now {
                     return None;
                 }
-                Some(RecordedWindow { kind: window.kind, reset, start, group: window.group.clone(), label: window.label.clone() })
+                Some(RecordedWindow::new(
+                    window.kind,
+                    reset,
+                    start,
+                    window.group.clone(),
+                    window.label.clone(),
+                ))
             })
             .collect();
         if let Some(cache) = self.summary_cache.borrow().as_ref() {
             if cache.revision == self.revision
                 && cache.status == status
-                && cache.at.date_naive() == now.date_naive()
+                && cache.at.date_naive() == now_date
                 && now >= cache.at
                 && cache.next_record.is_none_or(|at| now < at)
                 && cache.windows == window_models
@@ -351,85 +539,194 @@ impl TokenLedger {
             }
         }
         let window_keys = window_models.clone();
-        let mut window_models: Vec<_> = window_models
+        let mut model_names: Vec<Option<&str>> = Vec::with_capacity(8);
+        let mut model_win_masks: Vec<u64> = Vec::with_capacity(8);
+        let mut today: Vec<Option<TokenCounts>> = Vec::with_capacity(8);
+        let mut yesterday: Vec<Option<TokenCounts>> = Vec::with_capacity(8);
+        let mut daily: [Option<TokenCounts>; 30] = Default::default();
+        let mut week: Vec<Option<TokenCounts>> = Vec::with_capacity(8);
+        let mut month: Vec<Option<TokenCounts>> = Vec::with_capacity(8);
+        let mut window_buckets: Vec<(RecordedWindow, Vec<Option<TokenCounts>>)> = window_models
             .drain(..)
-            .map(|window| (window, BTreeMap::<Option<String>, TokenCounts>::new()))
+            .map(|window| (window, Vec::with_capacity(8)))
             .collect();
-        let mut seen = HashSet::new();
+        let need_dedup = self.files.len() > 1 || !self.lineage.is_empty();
+        let use_borrowed_seen = need_dedup && self.lineage.is_empty();
+        let mut seen_borrowed: FxHashSet<&str> = if use_borrowed_seen {
+            FxHashSet::with_capacity_and_hasher(self.records, Default::default())
+        } else {
+            FxHashSet::default()
+        };
+        let mut seen_owned: FxHashSet<Cow<'_, str>> = if need_dedup && !use_borrowed_seen {
+            FxHashSet::with_capacity_and_hasher(self.records, Default::default())
+        } else {
+            FxHashSet::default()
+        };
+        let mut last_model_cache: Option<(Option<&str>, usize)> = None;
         let mut next_record = None;
         // Copies of a turn with different model maps must select one complete
         // observation, rather than combining the unknown and named versions.
-        let mut event_versions = BTreeMap::<&str, BTreeMap<&str, (DateTime<Local>, usize)>>::new();
-        for (owner, rows) in &self.files {
-            for row in rows.values().filter(|row| row.at <= now && row.at.date_naive() >= oldest) {
-                if let Some(event) = row.event.as_deref() {
-                    let version = event_versions.entry(event).or_default().entry(owner)
-                        .or_insert((row.at, 0));
-                    version.0 = version.0.max(row.at);
-                    version.1 += usize::from(row.model.is_some());
+        let event_owners: BTreeMap<&str, &str> = if self.event_records > 0 {
+            let mut event_versions =
+                BTreeMap::<&str, BTreeMap<&str, (DateTime<Local>, usize)>>::new();
+            for (owner, rows) in &self.files {
+                for row in rows.values() {
+                    if let Some(event) = row.event.as_deref() {
+                        if row.at <= now && row.date >= oldest {
+                            let version = event_versions
+                                .entry(event)
+                                .or_default()
+                                .entry(owner.as_str())
+                                .or_insert((row.at, 0));
+                            version.0 = version.0.max(row.at);
+                            version.1 += usize::from(row.model.is_some());
+                        }
+                    }
                 }
             }
-        }
-        let event_owners: BTreeMap<_, _> = event_versions.into_iter().filter_map(|(event, versions)|
-            versions.into_iter().max_by_key(|(owner, version)| (*version, *owner)).map(|(owner, _)| (event, owner))).collect();
-        for (owner, r) in self.files.iter().flat_map(|(owner, rows)| rows.values().map(move |row| (owner, row))) {
-            if r.at > now {
-                next_record = Some(next_record.map_or(r.at, |at: DateTime<Local>| at.min(r.at)));
-            }
-            if r.at > now || r.at.date_naive() < oldest
-                || r.event.as_deref().is_some_and(|event| event_owners.get(event).is_some_and(|selected| *selected != owner))
-                || !seen.insert(self.logical_key(&r.key)) {
-                continue;
-            }
-            if !r.counts.valid() {
-                status = TokenUsageStatus::Partial;
-                continue;
-            }
-            if r.at.date_naive() >= first_30d_date && !merge(&mut month, r) {
-                status = TokenUsageStatus::Partial;
-            }
-            if r.at.date_naive() >= first_30d_date
-                && !merge(daily.entry(r.at.date_naive()).or_default(), r)
-            {
-                status = TokenUsageStatus::Partial;
-            }
-            if r.at.date_naive() == yesterday_date && !merge(&mut yesterday, r) {
-                status = TokenUsageStatus::Partial;
-            }
-            if r.at.date_naive() >= first_week_date && !merge(&mut week, r) {
-                status = TokenUsageStatus::Partial;
-            }
-            if r.at.date_naive() == now.date_naive() && !merge(&mut today, r) {
-                status = TokenUsageStatus::Partial;
-            }
-            for (window, models) in &mut window_models {
-                if r.at >= window.start && window.matches_model(r.model.as_deref()) && !merge(models, r) {
+            event_versions
+                .into_iter()
+                .filter_map(|(event, versions)| {
+                    versions
+                        .into_iter()
+                        .max_by_key(|(owner, version)| (*version, *owner))
+                        .map(|(owner, _)| (event, owner))
+                })
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        let has_events = !event_owners.is_empty();
+        let use_win_mask = window_buckets.len() <= 64;
+        for (owner, rows) in &self.files {
+            for r in rows.values() {
+                if r.at > now {
+                    next_record =
+                        Some(next_record.map_or(r.at, |at: DateTime<Local>| at.min(r.at)));
+                    continue;
+                }
+                let date = r.date;
+                if date < oldest {
+                    continue;
+                }
+                if has_events
+                    && r.event.as_deref().is_some_and(|event| {
+                        event_owners
+                            .get(event)
+                            .is_some_and(|selected| *selected != owner.as_str())
+                    })
+                {
+                    continue;
+                }
+                if use_borrowed_seen {
+                    if !seen_borrowed.insert(r.key.as_str()) {
+                        continue;
+                    }
+                } else if need_dedup && !seen_owned.insert(self.logical_key(&r.key)) {
+                    continue;
+                }
+                if !r.counts.valid() {
+                    status = TokenUsageStatus::Partial;
+                    continue;
+                }
+                let model_ref = r.model.as_deref();
+                let model_id = if let Some((cached_ref, cached_id)) = last_model_cache {
+                    if cached_ref == model_ref {
+                        cached_id
+                    } else {
+                        let id = intern_model(
+                            model_ref,
+                            &mut model_names,
+                            &mut model_win_masks,
+                            &mut today,
+                            &mut yesterday,
+                            &mut week,
+                            &mut month,
+                            &mut window_buckets,
+                            use_win_mask,
+                        );
+                        last_model_cache = Some((model_ref, id));
+                        id
+                    }
+                } else {
+                    let id = intern_model(
+                        model_ref,
+                        &mut model_names,
+                        &mut model_win_masks,
+                        &mut today,
+                        &mut yesterday,
+                        &mut week,
+                        &mut month,
+                        &mut window_buckets,
+                        use_win_mask,
+                    );
+                    last_model_cache = Some((model_ref, id));
+                    id
+                };
+                if date >= first_30d_date {
+                    if !merge_slot(&mut month[model_id], &r.counts) {
+                        status = TokenUsageStatus::Partial;
+                    }
+                    let idx = (date - first_30d_date).num_days() as usize;
+                    if idx < 30 && !merge_slot(&mut daily[idx], &r.counts) {
+                        status = TokenUsageStatus::Partial;
+                    }
+                }
+                if date == yesterday_date && !merge_slot(&mut yesterday[model_id], &r.counts) {
                     status = TokenUsageStatus::Partial;
                 }
+                if date >= first_week_date && !merge_slot(&mut week[model_id], &r.counts) {
+                    status = TokenUsageStatus::Partial;
+                }
+                if date == now_date && !merge_slot(&mut today[model_id], &r.counts) {
+                    status = TokenUsageStatus::Partial;
+                }
+                if use_win_mask {
+                    let mut mask = model_win_masks[model_id];
+                    while mask != 0 {
+                        let wi = mask.trailing_zeros() as usize;
+                        mask &= mask - 1;
+                        let (window, bucket) = &mut window_buckets[wi];
+                        if r.at >= window.start && !merge_slot(&mut bucket[model_id], &r.counts) {
+                            status = TokenUsageStatus::Partial;
+                        }
+                    }
+                } else {
+                    for (window, bucket) in &mut window_buckets {
+                        if r.at >= window.start
+                            && window.matches_model(model_ref)
+                            && !merge_slot(&mut bucket[model_id], &r.counts)
+                        {
+                            status = TokenUsageStatus::Partial;
+                        }
+                    }
+                }
             }
         }
-        let (today, today_ok) = period(today);
-        let (yesterday, yesterday_ok) = period(yesterday);
-        let (month, month_ok) = period(month);
-        let (week, week_ok) = period(week);
+        let (today, today_ok) = period_indexed(&model_names, today);
+        let (yesterday, yesterday_ok) = period_indexed(&model_names, yesterday);
+        let (month, month_ok) = period_indexed(&model_names, month);
+        let (week, week_ok) = period_indexed(&model_names, week);
         if !today_ok || !yesterday_ok || !month_ok || !week_ok {
             status = TokenUsageStatus::Partial;
         }
-        let daily = (0..30).map(|offset| {
-            let date = first_30d_date + chrono::Duration::days(i64::from(offset));
-            let (usage, valid) = period(daily.remove(&date).unwrap_or_default());
-            if !valid { status = TokenUsageStatus::Partial; }
-            DailyTokenUsage { date, totals: usage.totals }
-        }).collect();
+        let daily = daily
+            .into_iter()
+            .enumerate()
+            .map(|(offset, totals)| DailyTokenUsage {
+                date: first_30d_date + chrono::Duration::days(offset as i64),
+                totals: totals.unwrap_or_default(),
+            })
+            .collect();
         if self.excluded_through.is_some_and(|date| date >= oldest)
             && status != TokenUsageStatus::Loading
         {
             status = TokenUsageStatus::Partial;
         }
-        let windows = window_models
+        let windows = window_buckets
             .into_iter()
-            .map(|(window, models)| {
-                let (usage, valid) = period(models);
+            .map(|(window, bucket)| {
+                let (usage, valid) = period_indexed(&model_names, bucket);
                 if !valid {
                     status = TokenUsageStatus::Partial;
                 }
@@ -465,20 +762,63 @@ impl TokenLedger {
     }
 }
 
-fn merge(map: &mut BTreeMap<Option<String>, TokenCounts>, r: &Contribution) -> bool {
-    match map.get_mut(&r.model) {
-        Some(counts) => counts.add(&r.counts),
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn intern_model<'a>(
+    model_ref: Option<&'a str>,
+    model_names: &mut Vec<Option<&'a str>>,
+    model_win_masks: &mut Vec<u64>,
+    today: &mut Vec<Option<TokenCounts>>,
+    yesterday: &mut Vec<Option<TokenCounts>>,
+    week: &mut Vec<Option<TokenCounts>>,
+    month: &mut Vec<Option<TokenCounts>>,
+    window_buckets: &mut [(RecordedWindow, Vec<Option<TokenCounts>>)],
+    use_win_mask: bool,
+) -> usize {
+    if let Some(idx) = model_names.iter().position(|&m| m == model_ref) {
+        return idx;
+    }
+    let idx = model_names.len();
+    model_names.push(model_ref);
+    today.push(None);
+    yesterday.push(None);
+    week.push(None);
+    month.push(None);
+    let mut mask = 0u64;
+    for (wi, (window, bucket)) in window_buckets.iter_mut().enumerate() {
+        bucket.push(None);
+        if use_win_mask && window.matches_model(model_ref) {
+            mask |= 1u64 << wi;
+        }
+    }
+    model_win_masks.push(mask);
+    idx
+}
+
+#[inline]
+fn merge_slot(slot: &mut Option<TokenCounts>, counts: &TokenCounts) -> bool {
+    match slot {
+        Some(existing) => existing.add(counts),
         None => {
-            map.insert(r.model.clone(), r.counts.clone());
+            *slot = Some(counts.clone());
             true
         }
     }
 }
 
-fn period(map: BTreeMap<Option<String>, TokenCounts>) -> (TokenPeriod, bool) {
-    let mut models: Vec<_> = map
-        .into_iter()
-        .map(|(model, counts)| ModelTokenUsage { model, counts })
+fn period_indexed(
+    model_names: &[Option<&str>],
+    buckets: Vec<Option<TokenCounts>>,
+) -> (TokenPeriod, bool) {
+    let mut models: Vec<_> = model_names
+        .iter()
+        .zip(buckets)
+        .filter_map(|(&model, counts)| {
+            counts.map(|counts| ModelTokenUsage {
+                model: model.map(str::to_owned),
+                counts,
+            })
+        })
         .collect();
     models.sort_by(|a, b| {
         b.counts

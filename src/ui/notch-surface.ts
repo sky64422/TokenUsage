@@ -25,12 +25,12 @@ export function createNotchSurface(handlers: {
   let disposed = false;
   return {
     request({ expanded, height, target, providers }: SurfaceInput) {
-      const key = JSON.stringify([expanded, height, target, providers]);
+      const key = `${expanded ? 1 : 0}:${height}:${target ?? ""}:${providers.join(",")}`;
       if (disposed || key === lastKey) return;
       lastKey = key;
       const requestRevision = ++revision;
       chain = chain.then(async () => {
-        if (disposed) return;
+        if (disposed || requestRevision !== revision) return;
         const next = await handlers.send({ revision: requestRevision, expanded, height, target });
         if (!disposed && requestRevision === revision) handlers.paint(next);
       }).catch(error => {

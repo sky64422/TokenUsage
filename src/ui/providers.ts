@@ -66,13 +66,16 @@ export function mountProviders(root: HTMLElement, onResize: () => void = () => {
   }
 
   setInterval(() => {
+    if (root.hidden || root.closest("[hidden]")) return;
     root.querySelectorAll<HTMLElement>("[data-resets-at]").forEach((el) => {
       const resetsAt = el.dataset.resetsAt || null;
       const idle = el.dataset.idle === "1";
       const over = el.dataset.over === "1";
-      el.textContent = formatWindowReset({ resetsAt, idle, over });
+      const nextText = formatWindowReset({ resetsAt, idle, over });
+      if (el.textContent !== nextText) el.textContent = nextText;
       const soon = !idle && formatCountdown(resetsAt) === "soon";
-      el.classList.toggle("urgent", over || soon);
+      const urgent = over || soon;
+      if (el.classList.contains("urgent") !== urgent) el.classList.toggle("urgent", urgent);
     });
   }, 15_000);
 

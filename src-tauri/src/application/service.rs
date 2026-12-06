@@ -7,32 +7,55 @@ use crate::infrastructure::store::save_state;
 use chrono::Utc;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 const DIAG_CAP: usize = 40;
 
+fn encode_theme(theme: AppTheme) -> u8 {
+    match theme {
+        AppTheme::Dark => 0,
+        AppTheme::Glass => 1,
+        AppTheme::Liquid => 2,
+    }
+}
+
+fn decode_theme(code: u8) -> AppTheme {
+    match code {
+        1 => AppTheme::Glass,
+        2 => AppTheme::Liquid,
+        _ => AppTheme::Dark,
+    }
+}
+
 pub struct AppCore {
     inner: Mutex<CoreInner>,
+    visible: AtomicBool,
+    theme: AtomicU8,
+    always_show_notch: AtomicBool,
 }
 
 struct CoreInner {
     state: PersistedState,
     app_data_dir: PathBuf,
     snapshots: HashMap<ProviderId, ProviderSnapshot>,
-    visible: bool,
     diag: VecDeque<String>,
 }
 
 impl AppCore {
     pub fn new(state: PersistedState, app_data_dir: PathBuf) -> Arc<Self> {
+        let theme = encode_theme(state.settings.theme);
+        let always_show = state.settings.always_show_notch;
         Arc::new(Self {
             inner: Mutex::new(CoreInner {
                 state,
                 app_data_dir,
                 snapshots: HashMap::new(),
-                visible: true,
                 diag: VecDeque::new(),
             }),
+            visible: AtomicBool::new(true),
+            theme: AtomicU8::new(theme),
+            always_show_notch: AtomicBool::new(always_show),
         })
     }
 
@@ -49,11 +72,27 @@ impl AppCore {
     }
 
     pub fn set_visible(&self, visible: bool) {
-        self.lock().visible = visible;
+        self.visible.store(visible, Ordering::Relaxed);
     }
 
+    #[inline]
     pub fn is_visible(&self) -> bool {
-        self.lock().visible
+        self.visible.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub fn theme(&self) -> AppTheme {
+        decode_theme(self.theme.load(Ordering::Relaxed))
+    }
+
+    #[inline]
+    pub fn always_show_notch(&self) -> bool {
+        self.always_show_notch.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub fn is_live_glass_visible(&self) -> bool {
+        self.is_visible() && matches!(self.theme(), AppTheme::Glass | AppTheme::Liquid)
     }
 
     pub fn refresh_all(&self) -> Vec<ProviderSnapshot> {
@@ -139,6 +178,10 @@ impl AppCore {
         let mut next = guard.state.clone();
         let out = f(&mut next.settings);
         save_state(&guard.app_data_dir, &next)?;
+        self.theme
+            .store(encode_theme(next.settings.theme), Ordering::Relaxed);
+        self.always_show_notch
+            .store(next.settings.always_show_notch, Ordering::Relaxed);
         guard.state = next;
         Ok(out)
     }

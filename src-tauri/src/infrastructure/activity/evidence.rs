@@ -4,6 +4,7 @@ use crate::domain::{
 };
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use std::borrow::Cow;
 
 const CODEX_RUNNING_SECONDS: i64 = 120;
 const GROK_RUNNING_SECONDS: i64 = 120;
@@ -18,27 +19,31 @@ pub(super) struct Evidence {
 
 // Deliberately omit content, prompt, message text, paths, identities and usage.
 #[derive(Deserialize)]
-struct Record {
+struct Record<'a> {
     #[serde(default)]
     timestamp: Option<DateTime<Utc>>,
     #[serde(default)]
     ts: Option<DateTime<Utc>>,
-    #[serde(rename = "type")]
-    kind: String,
-    payload: Option<Payload>,
-    message: Option<Message>,
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
+    #[serde(borrow)]
+    payload: Option<Payload<'a>>,
+    #[serde(borrow)]
+    message: Option<Message<'a>>,
 }
 
 #[derive(Deserialize)]
-struct Payload {
-    #[serde(rename = "type")]
-    kind: Option<String>,
+struct Payload<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Option<Cow<'a, str>>,
 }
 
 #[derive(Deserialize)]
-struct Message {
-    role: Option<String>,
-    stop_reason: Option<String>,
+struct Message<'a> {
+    #[serde(borrow)]
+    role: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    stop_reason: Option<Cow<'a, str>>,
 }
 
 impl Evidence {
@@ -91,7 +96,7 @@ impl Evidence {
                     }
                     _ => None,
                 },
-                ProviderId::Grok => match record.kind.as_str() {
+                ProviderId::Grok => match record.kind.as_ref() {
                     "turn_started" | "loop_started" | "phase_changed" | "tool_started"
                     | "first_token" => Some(ActivityState::Running),
                     "turn_ended" => {

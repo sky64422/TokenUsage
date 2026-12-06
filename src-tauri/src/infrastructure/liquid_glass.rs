@@ -1,6 +1,5 @@
 //! Live desktop capture and backdrop lease management.
 use super::liquid_capture::{CapturePadding, CaptureWorker, FrameKey};
-use crate::domain::types::AppTheme;
 use crate::state::AppHandleState;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -37,7 +36,7 @@ pub fn reset_on_load(view: &tauri::Webview) {
             }
             return;
         }
-        if let Err(error) = release_liquid_backdrop(window) {
+        if let Err(error) = release_liquid_backdrop_sync(window) {
             eprintln!("Liquid backdrop reset: {error}");
         }
     }
@@ -54,8 +53,7 @@ pub fn log_capture_event(
     Ok(())
 }
 
-#[tauri::command]
-pub fn release_liquid_backdrop(window: WebviewWindow) -> Result<(), String> {
+pub(crate) fn release_liquid_backdrop_sync(window: WebviewWindow) -> Result<(), String> {
     #[cfg(windows)]
     if super::liquid_wgc::enabled() {
         return Ok(());
@@ -79,8 +77,13 @@ pub fn release_liquid_backdrop(window: WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn release_liquid_backdrop(window: WebviewWindow) -> Result<(), String> {
+    release_liquid_backdrop_sync(window)
+}
+
+#[tauri::command]
 pub fn destroy_liquid_backdrop(window: WebviewWindow) -> Result<(), String> {
-    release_liquid_backdrop(window.clone())?;
+    release_liquid_backdrop_sync(window.clone())?;
     if let Some(state) = window.try_state::<LiquidBackdrop>() {
         state.1.reset()?;
     }
@@ -105,7 +108,7 @@ impl Drop for InFlight {
             }
         };
         if pending {
-            if let Err(error) = release_liquid_backdrop(self.0.clone()) {
+            if let Err(error) = release_liquid_backdrop_sync(self.0.clone()) {
                 eprintln!("Liquid deferred release: {error}");
             }
         }
@@ -201,12 +204,7 @@ pub async fn capture_liquid_backdrop(
     cache_padding: Option<u32>,
     active_surfaces: Option<u8>,
 ) -> Result<tauri::ipc::Response, String> {
-    if !state.core.is_visible()
-        || !matches!(
-            state.core.get_state().settings.theme,
-            AppTheme::Glass | AppTheme::Liquid
-        )
-    {
+    if !state.core.is_live_glass_visible() {
         return Err("Desktop capture requires a live glass theme".into());
     }
     if surface.is_some_and(|s| s > 1) || (surface.is_some() && generation.is_none()) {
@@ -236,7 +234,6 @@ pub async fn capture_liquid_backdrop(
         use windows::Win32::Graphics::Dwm::DwmFlush;
         use windows::Win32::UI::WindowsAndMessaging::WDA_EXCLUDEFROMCAPTURE;
         let hwnd = window.hwnd().map_err(|e| e.to_string())?;
-        let pos = window.inner_position().map_err(|e| e.to_string())?;
         let backdrop = window.state::<LiquidBackdrop>();
         if super::liquid_wgc::enabled() {
             let bytes = backdrop
@@ -261,6 +258,7 @@ pub async fn capture_liquid_backdrop(
                 .inspect_err(|e| state.core.note_diag(e.clone()))?;
             return Ok(tauri::ipc::Response::new(bytes));
         }
+        let pos = window.inner_position().map_err(|e| e.to_string())?;
         {
             let mut guard = backdrop.0.lock().map_err(|e| e.to_string())?;
             if guard.lease.is_none() {

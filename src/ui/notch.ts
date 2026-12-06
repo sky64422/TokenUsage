@@ -78,7 +78,15 @@ export function mountNotch(
   updateStar.addEventListener("pointerenter", () => {
     callbacks.hoverUpdate?.();
   });
-  const buttons = new Map<ProviderId, HTMLButtonElement>();
+  const buttons = new Map<
+    ProviderId,
+    {
+      button: HTMLButtonElement;
+      pct: HTMLElement;
+      fill: SVGElement;
+      status: HTMLElement;
+    }
+  >();
   for (const id of PROVIDER_IDS) {
     const b = document.createElement("button");
     b.className = "notch-cell";
@@ -90,9 +98,19 @@ export function mountNotch(
     b.addEventListener("pointerenter", () => callbacks.hover(id));
     b.addEventListener("click", () => callbacks.pin(id));
     cells.append(b);
-    buttons.set(id, b);
+    buttons.set(id, {
+      button: b,
+      pct: b.querySelector<HTMLElement>(".ring-pct")!,
+      fill: b.querySelector<SVGElement>(".ring-fill")!,
+      status: b.querySelector<HTMLElement>(".ring-status")!,
+    });
   }
+  const shapeSvg = root.querySelector("svg")!;
+  const shapePath = shapeSvg.querySelector("path")!;
   let lastShapeKey = "";
+  let lastRevealed: boolean | null = null;
+  let lastSelectedId: ProviderId | null | undefined = undefined;
+  let lastSelectedPinned: boolean | null = null;
   function shape(layout: NotchLayout) {
     const vertical = layout.edge === "left" || layout.edge === "right";
     const length =
@@ -113,17 +131,15 @@ export function mountNotch(
     root.style.setProperty("--notch-inset", `${layout.metrics.inset}px`);
     root.style.setProperty("--rest-depth", `${layout.metrics.rest_depth}px`);
     root.style.setProperty("--rest-length", `${layout.metrics.rest_length}px`);
-    const svg = root.querySelector("svg")!;
-    svg.setAttribute(
+    shapeSvg.setAttribute(
       "viewBox",
       `0 0 ${vertical ? DEPTH : length} ${vertical ? length : DEPTH}`,
     );
-    const path = svg.querySelector("path")!;
-    path.setAttribute(
+    shapePath.setAttribute(
       "d",
       `M${DEPTH} 0 A${SHOULDER} ${SHOULDER} 0 0 1 ${INNER} ${SHOULDER} A${INNER} ${INNER} 0 0 0 0 ${SHOULDER + INNER} L0 ${length - SHOULDER - INNER} A${INNER} ${INNER} 0 0 0 ${INNER} ${length - SHOULDER} A${SHOULDER} ${SHOULDER} 0 0 1 ${DEPTH} ${length} Z`,
     );
-    path.setAttribute(
+    shapePath.setAttribute(
       "transform",
       layout.edge === "left"
         ? `translate(${DEPTH} 0) scale(-1 1)`
@@ -136,22 +152,26 @@ export function mountNotch(
   }
   return {
     reveal(open: boolean) {
+      if (lastRevealed === open) return;
+      lastRevealed = open;
       root.classList.toggle("is-folded", !open);
       cells.inert = !open;
       root.setAttribute("aria-expanded", String(open));
     },
     activity(states: ProviderActivity[]) {
-      for (const [id, button] of buttons) {
+      for (const [id, { button }] of buttons) {
         const state = states.find((s) => s.provider_id === id)?.state ?? "unknown";
-        button.dataset.activity = state;
-        button.removeAttribute("title");
-        const label = state === "running" ? `${id}: working` : "";
-        if (label) button.setAttribute("aria-description", label);
-        else button.removeAttribute("aria-description");
+        if (button.dataset.activity !== state) {
+          button.dataset.activity = state;
+          const label = state === "running" ? `${id}: working` : "";
+          if (label) button.setAttribute("aria-description", label);
+          else button.removeAttribute("aria-description");
+        }
+        if (button.hasAttribute("title")) button.removeAttribute("title");
       }
     },
     update(snaps: ProviderSnapshot[], enabled: ProviderId[]) {
-      for (const [id, b] of buttons) {
+      for (const [id, { button: b, pct: percent, fill, status }] of buttons) {
         const hidden = !enabled.includes(id);
         if (b.hidden !== hidden) b.hidden = hidden;
         const s = snaps.find((v) => v.provider_id === id);
@@ -163,15 +183,12 @@ export function mountNotch(
         const h = headline(s);
         const className = `notch-cell ${h.level}`;
         if (b.className !== className) b.className = className;
-        const percent = b.querySelector(".ring-pct")!;
         if (percent.textContent !== h.text) percent.textContent = h.text;
         const used = clampPct(h.fill) ?? 0;
-        const fill = b.querySelector<SVGElement>(".ring-fill")!;
         const dasharray = `${used} 100`;
         if (fill.style.strokeDasharray !== dasharray) fill.style.strokeDasharray = dasharray;
         const visibility = used > 0 ? "visible" : "hidden";
         if (fill.getAttribute("visibility") !== visibility) fill.setAttribute("visibility", visibility);
-        const status = b.querySelector<HTMLElement>(".ring-status")!;
         if (status.hidden !== !h.degraded) status.hidden = !h.degraded;
         const title = h.degraded
           ? (s.message || s.status.replaceAll("_", " "))
@@ -187,16 +204,22 @@ export function mountNotch(
       shape(l);
     },
     select(id: ProviderId | null, pinned: boolean) {
-      for (const [key, b] of buttons) {
-        b.dataset.detailOpen = String(key === id);
-        b.setAttribute("aria-pressed", String(pinned && key === id));
+      if (lastSelectedId === id && lastSelectedPinned === pinned) return;
+      lastSelectedId = id;
+      lastSelectedPinned = pinned;
+      for (const [key, { button: b }] of buttons) {
+        const openVal = String(key === id);
+        if (b.dataset.detailOpen !== openVal) b.dataset.detailOpen = openVal;
+        const pressedVal = String(pinned && key === id);
+        if (b.getAttribute("aria-pressed") !== pressedVal) b.setAttribute("aria-pressed", pressedVal);
       }
     },
     setUpdateReady(ready: boolean, version?: string) {
-      updateStar.hidden = !ready;
+      if (updateStar.hidden !== !ready) updateStar.hidden = !ready;
       if (ready && version) {
-        updateStar.setAttribute("aria-label", `v${version} 업데이트`);
-        updateStar.removeAttribute("title");
+        const label = `v${version} 업데이트`;
+        if (updateStar.getAttribute("aria-label") !== label) updateStar.setAttribute("aria-label", label);
+        if (updateStar.hasAttribute("title")) updateStar.removeAttribute("title");
       }
     },
   };

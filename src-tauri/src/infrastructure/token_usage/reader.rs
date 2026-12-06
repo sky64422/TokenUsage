@@ -5,6 +5,7 @@ use chrono::{DateTime, Local, NaiveDate};
 use crate::domain::types::ProviderId;
 use serde::Deserialize;
 use std::{
+    borrow::Cow,
     collections::{hash_map::DefaultHasher, BTreeMap, VecDeque},
     fs::{self, ReadDir},
     hash::{Hash, Hasher},
@@ -75,22 +76,27 @@ struct Info {
     last_token_usage: Option<RawCounts>,
 }
 #[derive(Default, Deserialize)]
-struct Payload {
-    id: Option<String>,
-    model: Option<String>,
-    to_model: Option<String>,
-    #[serde(rename = "type")]
-    kind: Option<String>,
+struct Payload<'a> {
+    #[serde(borrow)]
+    id: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    model: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    to_model: Option<Cow<'a, str>>,
+    #[serde(rename = "type", borrow)]
+    kind: Option<Cow<'a, str>>,
     info: Option<Info>,
-    forked_from_id: Option<String>,
+    #[serde(borrow)]
+    forked_from_id: Option<Cow<'a, str>>,
 }
 #[derive(Deserialize)]
-struct Record {
-    #[serde(rename = "type")]
-    kind: String,
-    timestamp: Option<String>,
-    #[serde(default)]
-    payload: Payload,
+struct Record<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
+    #[serde(borrow)]
+    timestamp: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    payload: Payload<'a>,
 }
 
 #[derive(Default)]
@@ -165,15 +171,40 @@ impl TokenReader {
         // Keep rotation independent of mtimes so active files cannot reorder and
         // repeatedly skip older files. The recent lane also bootstraps unread
         // sessions so current usage appears before the historical backlog drains.
-        let paths: Vec<_> = self.files.keys().cloned().collect();
-        let mut hot = paths.clone();
-        hot.sort_by(|a, b| {
-            self.files[b]
-                .priority
-                .cmp(&self.files[a].priority)
-                .then(a.cmp(b))
-        });
-        hot.truncate(HOT_FILES_PER_PASS);
+        let total_files = self.files.len();
+        let mut hot_refs: Vec<(Option<SystemTime>, &PathBuf)> =
+            Vec::with_capacity(HOT_FILES_PER_PASS + 1);
+        for (path, cursor) in &self.files {
+            let entry = (cursor.priority, path);
+            let pos = hot_refs.partition_point(|existing| {
+                existing.0.cmp(&entry.0).then_with(|| entry.1.cmp(existing.1))
+                    == std::cmp::Ordering::Greater
+            });
+            if pos < HOT_FILES_PER_PASS {
+                hot_refs.insert(pos, entry);
+                if hot_refs.len() > HOT_FILES_PER_PASS {
+                    hot_refs.pop();
+                }
+            }
+        }
+        let mut hot: Vec<PathBuf> = hot_refs.into_iter().map(|(_, p)| p.clone()).collect();
+        let bg_max = total_files.min(FILES_PER_PASS);
+        let turn = if total_files > 0 {
+            self.file_turn % total_files
+        } else {
+            0
+        };
+        let bg_paths: Vec<PathBuf> = if bg_max > 0 {
+            self.files
+                .keys()
+                .skip(turn)
+                .chain(self.files.keys().take(turn))
+                .take(bg_max)
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut pending_bytes = self.files.values().map(|c| c.pending.capacity()).sum();
         let mut hot_budget = HOT_READ_BUDGET;
         let mut hot_attempted = 0;
@@ -187,20 +218,19 @@ impl TokenReader {
         // A candidate whose reserved budget ran out still needs its background turn.
         hot.truncate(hot_attempted);
         let mut budget = READ_BUDGET - HOT_READ_BUDGET;
-        let count = paths.len().min(FILES_PER_PASS - hot.len());
+        let count = total_files.min(FILES_PER_PASS - hot.len());
         let mut attempted = 0;
-        for index in 0..count {
+        for path in bg_paths.iter().take(count) {
             if budget == 0 {
                 break;
             }
-            let path = &paths[(self.file_turn + index) % paths.len()];
             if !hot.contains(path) {
                 self.visit(path, &mut budget, &mut pending_bytes, now);
             }
             attempted += 1;
         }
-        if !paths.is_empty() {
-            self.file_turn = (self.file_turn + attempted) % paths.len();
+        if total_files > 0 {
+            self.file_turn = (self.file_turn + attempted) % total_files;
         }
         let oldest = retention_start(now);
         self.ledger.prune(oldest);
@@ -291,24 +321,25 @@ impl TokenReader {
             if kind.is_symlink() {
                 continue;
             }
-            if self.provider == ProviderId::Agy && !agy_source_path(&self.root, &entry.path(), kind.is_dir()) {
+            let path = entry.path();
+            if self.provider == ProviderId::Agy && !agy_source_path(&self.root, &path, kind.is_dir()) {
                 continue;
             }
             if kind.is_dir() {
                 if self.queue.len() < MAX_FILES {
-                    self.queue.push_back(entry.path());
+                    self.queue.push_back(path);
                 } else {
                     self.limited = true;
                 }
-            } else if kind.is_file() && entry.path().extension().is_some_and(|e| e == "jsonl") {
+            } else if kind.is_file() && path.extension().is_some_and(|e| e == "jsonl") {
                 if self.provider == ProviderId::Grok && entry.file_name() != "updates.jsonl" {
                     continue;
                 }
                 let priority = entry.metadata().ok().and_then(|m| m.modified().ok());
-                if let Some(cursor) = self.files.get_mut(&entry.path()) {
+                if let Some(cursor) = self.files.get_mut(&path) {
                     cursor.priority = priority;
                 } else if self.files.len() < MAX_FILES {
-                    self.files.entry(entry.path()).or_insert_with(|| Cursor {
+                    self.files.entry(path).or_insert_with(|| Cursor {
                         priority,
                         ..Default::default()
                     });
@@ -360,8 +391,20 @@ fn read_file(
     now: DateTime<Local>,
     provider: ProviderId,
 ) -> std::io::Result<()> {
-    if fs::symlink_metadata(path)?.file_type().is_symlink() {
+    let link_meta = fs::symlink_metadata(path)?;
+    if link_meta.file_type().is_symlink() {
         return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    }
+    let link_len = link_meta.len();
+    let link_modified = link_meta.modified().ok();
+    let link_created = link_meta.created().ok();
+    if c.caught_up
+        && c.prefix.is_some()
+        && c.offset == link_len
+        && c.modified == link_modified
+        && c.created == link_created
+    {
+        return Ok(());
     }
     let mut file = fs::File::open(path)?;
     let meta = file.metadata()?;
@@ -395,63 +438,118 @@ fn read_file(
     c.created = meta.created().ok();
     c.modified = meta.modified().ok();
     c.priority = c.modified;
-    file.seek(SeekFrom::Start(c.offset))?;
     let take = (*budget).min(meta.len().saturating_sub(c.offset) as usize);
     let mut remaining = take;
-    let mut bytes = [0u8; CHUNK_BYTES];
-    while remaining > 0 {
-        let n = file.read(&mut bytes[..remaining.min(CHUNK_BYTES)])?;
-        if n == 0 {
-            break;
-        }
-        c.offset += n as u64;
-        *budget -= n;
-        remaining -= n;
-        for byte in &bytes[..n] {
-            if *byte == b'\n' {
-                if !c.discarding {
-                    let line = std::mem::take(&mut c.pending);
-                    *pending_bytes -= line.capacity();
-                    if provider == ProviderId::Codex {
-                        ingest(&line, owner, c, ledger, now);
-                    } else {
-                        let scope = path.ancestors().nth(3).and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("");
-                        if super::recorded::ingest(provider, &line, scope, owner, ledger, now).is_err() {
-                            c.partial = true;
+    if remaining > 0 {
+        file.seek(SeekFrom::Start(c.offset))?;
+        let scope = if provider == ProviderId::Codex {
+            ""
+        } else {
+            path.ancestors()
+                .nth(3)
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+        };
+        let mut bytes = [0u8; CHUNK_BYTES];
+        while remaining > 0 {
+            let n = file.read(&mut bytes[..remaining.min(CHUNK_BYTES)])?;
+            if n == 0 {
+                break;
+            }
+            c.offset += n as u64;
+            *budget -= n;
+            remaining -= n;
+            let mut slice = &bytes[..n];
+            while !slice.is_empty() {
+                if let Some(nl) = slice.iter().position(|&b| b == b'\n') {
+                    let segment = &slice[..nl];
+                    slice = &slice[nl + 1..];
+                    if !c.discarding {
+                        if c.pending.is_empty() {
+                            if segment.len() > MAX_LINE {
+                                c.partial = true;
+                            } else {
+                                ingest_line(provider, segment, scope, owner, c, ledger, now);
+                            }
+                        } else if append_pending(c, segment, pending_bytes) {
+                            let line = std::mem::take(&mut c.pending);
+                            *pending_bytes -= line.capacity();
+                            ingest_line(provider, &line, scope, owner, c, ledger, now);
                         }
                     }
-                }
-                c.discarding = false;
-            } else if !c.discarding {
-                if c.pending.len() == c.pending.capacity() && c.pending.len() < MAX_LINE {
-                    let capacity = c.pending.capacity();
-                    let growth = capacity
-                        .max(CHUNK_BYTES)
-                        .min(MAX_LINE - capacity)
-                        .min(MAX_PENDING_BYTES.saturating_sub(*pending_bytes));
-                    c.pending.reserve_exact(growth);
-                    *pending_bytes += c.pending.capacity() - capacity;
-                }
-                if c.pending.len() >= MAX_LINE
-                    || c.pending.len() == c.pending.capacity()
-                    || *pending_bytes > MAX_PENDING_BYTES
-                {
-                    *pending_bytes -= c.pending.capacity();
-                    c.pending = Vec::new();
-                    c.discarding = true;
-                    c.partial = true;
+                    c.discarding = false;
                 } else {
-                    c.pending.push(*byte);
+                    if !c.discarding {
+                        append_pending(c, slice, pending_bytes);
+                    }
+                    break;
                 }
             }
         }
     }
     c.caught_up = c.offset >= meta.len();
-    let len = (c.offset as usize).min(PREFIX_BYTES);
-    file.seek(SeekFrom::Start(c.offset - len as u64))?;
-    file.read_exact(&mut sample[..len])?;
-    c.boundary = Some((len, fingerprint(&sample[..len])));
+    if take > 0 || changed || c.boundary.is_none() {
+        let len = (c.offset as usize).min(PREFIX_BYTES);
+        file.seek(SeekFrom::Start(c.offset - len as u64))?;
+        file.read_exact(&mut sample[..len])?;
+        c.boundary = Some((len, fingerprint(&sample[..len])));
+    }
     Ok(())
+}
+
+#[inline]
+fn ingest_line(
+    provider: ProviderId,
+    line: &[u8],
+    scope: &str,
+    owner: &str,
+    c: &mut Cursor,
+    ledger: &mut TokenLedger,
+    now: DateTime<Local>,
+) {
+    if provider == ProviderId::Codex {
+        ingest(line, owner, c, ledger, now);
+    } else if super::recorded::ingest(provider, line, scope, owner, ledger, now).is_err() {
+        c.partial = true;
+    }
+}
+
+fn append_pending(c: &mut Cursor, segment: &[u8], pending_bytes: &mut usize) -> bool {
+    let needed = c.pending.len().saturating_add(segment.len());
+    if needed > MAX_LINE {
+        *pending_bytes -= c.pending.capacity();
+        c.pending = Vec::new();
+        c.discarding = true;
+        c.partial = true;
+        return false;
+    }
+    if needed > c.pending.capacity() {
+        let old_cap = c.pending.capacity();
+        let target = needed
+            .max(old_cap.saturating_mul(2))
+            .clamp(CHUNK_BYTES, MAX_LINE);
+        let max_allowed = old_cap.saturating_add(MAX_PENDING_BYTES.saturating_sub(*pending_bytes));
+        if needed > max_allowed {
+            *pending_bytes -= old_cap;
+            c.pending = Vec::new();
+            c.discarding = true;
+            c.partial = true;
+            return false;
+        }
+        let next_cap = target.min(max_allowed);
+        c.pending.reserve_exact(next_cap - c.pending.len());
+        *pending_bytes += c.pending.capacity() - old_cap;
+        if *pending_bytes > MAX_PENDING_BYTES {
+            *pending_bytes -= c.pending.capacity();
+            c.pending = Vec::new();
+            c.discarding = true;
+            c.partial = true;
+            return false;
+        }
+    }
+    c.pending.extend_from_slice(segment);
+    true
 }
 
 fn fingerprint(bytes: &[u8]) -> u64 {
@@ -462,18 +560,45 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 }
 
 fn agy_source_path(root: &std::path::Path, path: &std::path::Path, directory: bool) -> bool {
-    let Ok(relative) = path.strip_prefix(root) else { return false; };
-    let parts: Vec<_> = relative.components().map(|p| p.as_os_str().to_string_lossy()).collect();
-    if !parts.first().is_some_and(|p| p.starts_with("antigravity")) { return false; }
-    match parts.len() {
-        1 => directory,
-        2 => directory && parts[1] == "brain",
-        3 => directory && parts[1] == "brain",
-        4 => directory && parts[1] == "brain" && parts[3] == ".system_generated",
-        5 => directory && parts[1] == "brain" && parts[3] == ".system_generated" && parts[4] == "logs",
-        6 => !directory && parts[1] == "brain" && parts[3] == ".system_generated" && parts[4] == "logs" && matches!(parts[5].as_ref(), "transcript.jsonl" | "tokenusage-models.jsonl"),
-        _ => false,
+    let Ok(relative) = path.strip_prefix(root) else {
+        return false;
+    };
+    let mut comps = relative.components();
+    let Some(c0) = comps.next() else {
+        return false;
+    };
+    if !c0.as_os_str().to_string_lossy().starts_with("antigravity") {
+        return false;
     }
+    let Some(c1) = comps.next() else {
+        return directory;
+    };
+    if c1.as_os_str() != "brain" {
+        return false;
+    }
+    let Some(_c2) = comps.next() else {
+        return directory;
+    };
+    let Some(c3) = comps.next() else {
+        return directory;
+    };
+    if c3.as_os_str() != ".system_generated" {
+        return false;
+    }
+    let Some(c4) = comps.next() else {
+        return directory;
+    };
+    if c4.as_os_str() != "logs" {
+        return false;
+    }
+    let Some(c5) = comps.next() else {
+        return directory;
+    };
+    if comps.next().is_some() {
+        return false;
+    }
+    !directory
+        && (c5.as_os_str() == "transcript.jsonl" || c5.as_os_str() == "tokenusage-models.jsonl")
 }
 
 fn ingest(
@@ -491,24 +616,29 @@ fn ingest(
         return;
     };
     let p = record.payload;
-    match record.kind.as_str() {
+    match record.kind.as_ref() {
         "session_meta" => {
-            c.session = p.id.filter(|id| {
-                id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-            });
+            c.session = p
+                .id
+                .filter(|id| {
+                    id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                })
+                .map(Cow::into_owned);
             if let (Some(session), Some(parent)) = (
                 &c.session,
                 p.forked_from_id.filter(|id| {
                     id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
                 }),
             ) {
-                ledger.register_lineage(session, &parent);
+                ledger.register_lineage(session, parent.as_ref());
                 c.inherited = true;
             }
         }
-        "turn_context" => c.set_model(p.model),
-        "response_item" if p.model.is_some() => c.set_model(p.model),
-        "event_msg" if p.kind.as_deref() == Some("model_reroute") => c.set_model(p.to_model),
+        "turn_context" => c.set_model(p.model.map(Cow::into_owned)),
+        "response_item" if p.model.is_some() => c.set_model(p.model.map(Cow::into_owned)),
+        "event_msg" if p.kind.as_deref() == Some("model_reroute") => {
+            c.set_model(p.to_model.map(Cow::into_owned))
+        }
         "event_msg" if p.kind.as_deref() == Some("token_count") => {
             let Some(info) = p.info else {
                 return;
@@ -519,7 +649,8 @@ fn ingest(
             };
             let Some(at) = record
                 .timestamp
-                .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
                 .map(|d| d.with_timezone(&Local))
             else {
                 c.partial = true;

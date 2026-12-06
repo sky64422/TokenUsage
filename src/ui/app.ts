@@ -188,6 +188,8 @@ export async function mountApp(root: HTMLElement): Promise<void> {
       },
       onOpacityChange: (opacity) => {
         applyPanelOpacity(shell, opacity);
+        if (Math.abs(persisted.settings.opacity - opacity) < 1e-6) return;
+        persisted.settings.opacity = opacity;
         void invoke("set_opacity", { opacity }).catch(error => console.error("Opacity save failed", error));
       },
       onProviderEnabled: async (provider, isEnabled) => {
@@ -226,6 +228,8 @@ export async function mountApp(root: HTMLElement): Promise<void> {
   settings.show();
 
   let lastLayoutKey = "";
+  let lastDetailRadius = "";
+  let lastScaleVar = "";
   let lastContentScale = -1;
   let lastMonitorScale = -1;
   function paintLayout(next: NotchLayout) {
@@ -235,12 +239,17 @@ export async function mountApp(root: HTMLElement): Promise<void> {
     layout = next;
     notch.layout(next);
     if (shell.dataset.edge !== next.edge) shell.dataset.edge = next.edge;
-    shell.style.setProperty(
-      "--detail-radius",
-      `${next.metrics.detail_radius}px`,
-    );
+    const radiusVal = `${next.metrics.detail_radius}px`;
+    if (radiusVal !== lastDetailRadius) {
+      lastDetailRadius = radiusVal;
+      shell.style.setProperty("--detail-radius", radiusVal);
+    }
     const currentScale = next.metrics.content_scale ?? 1;
-    shell.style.setProperty("--notch-scale", String(currentScale));
+    const scaleVal = String(currentScale);
+    if (scaleVal !== lastScaleVar) {
+      lastScaleVar = scaleVal;
+      shell.style.setProperty("--notch-scale", scaleVal);
+    }
     if (next.detail) position(detail, next.detail, next);
     if (readyToCapture) liquidGlass.relayout();
 
@@ -256,9 +265,11 @@ export async function mountApp(root: HTMLElement): Promise<void> {
   function requestSurface() {
     const expanded = !drag.dragging && (interaction.settings || interaction.update || interaction.provider !== null);
     const scale = layout?.metrics.content_scale ?? 1;
-    const height = interaction.settings
-      ? settings.getContentHeight(scale)
-      : Math.ceil(Math.max(body.offsetHeight, body.scrollHeight) + SURFACE_PADDING * scale);
+    const height = !expanded
+      ? 0
+      : interaction.settings
+        ? settings.getContentHeight(scale)
+        : Math.ceil(Math.max(body.offsetHeight, body.scrollHeight) + SURFACE_PADDING * scale);
     let target: number | null = null;
     if (interaction.update) {
       const inset = layout?.metrics.inset ?? 44;
@@ -295,7 +306,14 @@ export async function mountApp(root: HTMLElement): Promise<void> {
     if (interaction.provider && !interaction.settings && !interaction.update) {
       const snap = snaps.find((s) => s.provider_id === interaction.provider);
       const act = latestActivities.find((a) => a.provider_id === interaction.provider)?.state;
-      const key = `${JSON.stringify(snap)}:${act}`;
+      let key: string;
+      if (snap) {
+        const { as_of: _asOf, token_usage, ...rest } = snap;
+        const tu = token_usage ? (({ as_of: _tuAsOf, ...t }) => t)(token_usage) : null;
+        key = `${JSON.stringify([rest, tu])}:${act}`;
+      } else {
+        key = `none:${act}`;
+      }
       if (key !== lastQuota) {
         providers.setSnapshots(snap ? [snap] : []);
         lastQuota = key;
@@ -314,6 +332,34 @@ export async function mountApp(root: HTMLElement): Promise<void> {
     notch.update(snaps, ids);
     if (layout) notch.layout(layout);
     render();
+  }
+  function refreshSnapshots() {
+    const ids = enabled();
+    const nextInteraction = reduceNotchState(interaction, { type: "providers", ids });
+    const interactionChanged = nextInteraction !== interaction;
+    interaction = nextInteraction;
+    notch.update(snaps, ids);
+    if (interactionChanged) {
+      render();
+      return;
+    }
+    if (interaction.provider && !interaction.settings && !interaction.update && !drag.dragging) {
+      const snap = snaps.find((s) => s.provider_id === interaction.provider);
+      const act = latestActivities.find((a) => a.provider_id === interaction.provider)?.state;
+      let key: string;
+      if (snap) {
+        const { as_of: _asOf, token_usage, ...rest } = snap;
+        const tu = token_usage ? (({ as_of: _tuAsOf, ...t }) => t)(token_usage) : null;
+        key = `${JSON.stringify([rest, tu])}:${act}`;
+      } else {
+        key = `none:${act}`;
+      }
+      if (key !== lastQuota) {
+        providers.setSnapshots(snap ? [snap] : []);
+        lastQuota = key;
+        requestSurface();
+      }
+    }
   }
   for (const el of [rail, detail]) {
     el.addEventListener("pointerenter", closeDelay.cancel, eventOptions);
@@ -349,7 +395,7 @@ export async function mountApp(root: HTMLElement): Promise<void> {
   unlisteners.push(await listen<ProviderActivity[]>("provider-activity", (ev) => updateActivities(ev.payload)));
   unlisteners.push(await listen<ProviderSnapshot[]>("snapshots-updated", (ev) => {
     snaps = ev.payload;
-    refreshView();
+    refreshSnapshots();
   }));
   unlisteners.push(await listen<UpdateInfo>("update-ready", (ev) => {
     onUpdateReady(ev.payload);
