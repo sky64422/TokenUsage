@@ -10,19 +10,15 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const REFRESH: Duration = Duration::from_secs(5);
-struct State {
-    reader: Option<reader::TokenReader>,
-    cached: TokenUsageSnapshot,
-    running: bool,
-    completed: Option<Instant>,
-}
+struct State { reader: Option<reader::TokenReader>, cached: TokenUsageSnapshot, running: bool, completed: Option<Instant> }
 static STATES: OnceLock<HashMap<ProviderId, Arc<Mutex<State>>>> = OnceLock::new();
 
-/// No credentials or transcript discovery in isolated fixture mode.
+fn empty_snap(status: TokenUsageStatus) -> TokenUsageSnapshot {
+    TokenLedger::default().summarize(Local::now(), status, &[])
+}
+
 pub fn snapshot(provider: ProviderId, windows: &[UsageWindow]) -> TokenUsageSnapshot {
-    if std::env::var("TOKENUSAGE_SKIP_DIRECT_QUOTA").as_deref() == Ok("1") {
-        return TokenLedger::default().summarize(Local::now(), TokenUsageStatus::Ready, &[]);
-    }
+    if std::env::var("TOKENUSAGE_SKIP_DIRECT_QUOTA").as_deref() == Ok("1") { return empty_snap(TokenUsageStatus::Ready); }
     let states = STATES.get_or_init(|| ProviderId::all().into_iter().map(|id| {
         let reader = match id {
             ProviderId::Codex => paths::codex_home().map(|p| reader::TokenReader::new(p.join("sessions"))),
@@ -30,54 +26,27 @@ pub fn snapshot(provider: ProviderId, windows: &[UsageWindow]) -> TokenUsageSnap
             ProviderId::Grok => paths::grok_home().map(|p| reader::TokenReader::for_provider(id, p.join("sessions"))),
             ProviderId::Agy => paths::gemini_home().map(|p| reader::TokenReader::for_provider(id, p)),
         };
-        (id, Arc::new(Mutex::new(State {
-            reader,
-            cached: TokenLedger::default().summarize(Local::now(), TokenUsageStatus::Loading, &[]),
-            running: false, completed: None,
-        })))
+        (id, Arc::new(Mutex::new(State { reader, cached: empty_snap(TokenUsageStatus::Loading), running: false, completed: None })))
     }).collect());
     let state = &states[&provider];
-    let Ok(mut guard) = state.lock() else {
-        return TokenLedger::default().summarize(Local::now(), TokenUsageStatus::Unavailable, &[]);
-    };
+    let Ok(mut guard) = state.lock() else { return empty_snap(TokenUsageStatus::Unavailable); };
     if !guard.running && guard.completed.is_none_or(|t| t.elapsed() >= REFRESH) {
         guard.running = true;
-        let mut reader = guard.reader.take();
-        let state = Arc::clone(state);
-        let windows = windows.to_vec();
+        let (mut reader, state, windows) = (guard.reader.take(), Arc::clone(state), windows.to_vec());
         std::thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let now = Local::now();
-                if let Some(reader) = reader.as_mut() {
-                    reader.scan(now);
-                    reader.summary(now, &windows)
-                } else {
-                    TokenLedger::default().summarize(now, TokenUsageStatus::Unavailable, &[])
-                }
+                reader.as_mut().map_or_else(|| empty_snap(TokenUsageStatus::Unavailable), |r| { r.scan(now); r.summary(now, &windows) })
             }));
             let mut changed = false;
-            if let Ok(mut guard) = state.lock() {
-                let next = result.unwrap_or_else(|_| {
-                    TokenLedger::default().summarize(
-                        Local::now(),
-                        TokenUsageStatus::Unavailable,
-                        &[],
-                    )
-                });
-                changed = guard.cached.source != next.source
-                    || guard.cached.status != next.status
-                    || guard.cached.today != next.today
-                    || guard.cached.week != next.week
-                    || guard.cached.month != next.month
-                    || guard.cached.windows != next.windows;
-                guard.cached = next;
-                guard.reader = reader;
-                guard.running = false;
-                guard.completed = Some(Instant::now());
+            if let Ok(mut g) = state.lock() {
+                let next = result.unwrap_or_else(|_| empty_snap(TokenUsageStatus::Unavailable));
+                changed = g.cached.source != next.source || g.cached.status != next.status
+                    || g.cached.today != next.today || g.cached.week != next.week
+                    || g.cached.month != next.month || g.cached.windows != next.windows;
+                g.cached = next; g.reader = reader; g.running = false; g.completed = Some(Instant::now());
             }
-            if changed {
-                crate::infrastructure::poll::notify_refresh();
-            }
+            if changed { crate::infrastructure::poll::notify_refresh(); }
         });
     }
     guard.cached.clone()

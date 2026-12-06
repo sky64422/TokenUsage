@@ -32,7 +32,7 @@ A screen-edge **usage monitor notch** that shows personal vendor quota (Claude /
 ## Antigravity and auto-hide (2026-10-02)
 
 - **Antigravity (AGY):** official installed `agy --sandbox --print-timeout 30s --print /usage` only (added by user request 2026-10-02). Cached to disk (`quota-cache/agy_snapshot.json`) for 0ms cold-start; background CLI completion notifies immediately via `poll::notify_refresh()`. Gemini and Claude/GPT 5h/week quotas remain separate. No legacy cloudcode-pa API, browser scraping, or token estimates.
-- The rail folds to a thin edge tab after the pointer leaves; hover reveals it. Local activity evidence drives a separate ring, never quota estimates. See [implementation and limits](docs/notch-polish.md).
+- The rail folds to a thin edge tab after the pointer leaves; hover reveals it. Local activity evidence drives a separate ring, never quota estimates.
 
 ## Evidence / constraints
 

@@ -1,12 +1,8 @@
 :root {
-  /* Dark-only UI (theme setting removed). */
   color-scheme: dark;
-
-  /* —— Channels (opacity-linked surfaces / fills) —— */
   --bg-glass-rgb: 28, 28, 30;
   --bg-glass-rgb-active: var(--bg-glass-rgb);
   --panel-opacity: 0.92;
-  /* Content/chrome alpha — driven by opacity slider (see applyPanelOpacity) */
   --fg-opacity: 0.92;
   --accent-opacity: 0.95;
   --chrome-opacity: 0.92;
@@ -20,27 +16,14 @@
   --caution-bright-rgb: 255, 229, 102;
   --critical-rgb: 255, 99, 89;
   --critical-bright-rgb: 255, 132, 124;
-  /* Warm coral for reset countdown — readable without full alarm red */
   --reset-rgb: 255, 105, 97;
   --accent-rgb: 10, 132, 255;
 
-  /* —— Semantic tokens (shadcn-inspired names, Quiet Luxury values) —— */
   --background: transparent;
   --foreground: rgba(var(--text-rgb), var(--fg-opacity));
   --muted: rgba(255, 255, 255, calc(0.045 * var(--chrome-opacity)));
-  /* Soft floors — still readable, but track --fg-opacity with the glass slider */
-  --muted-foreground: rgba(
-    255,
-    255,
-    255,
-    max(0.30, calc(0.55 * var(--fg-opacity)))
-  );
-  --subtle-foreground: rgba(
-    255,
-    255,
-    255,
-    max(0.24, calc(0.4 * var(--fg-opacity)))
-  );
+  --muted-foreground: rgba(255, 255, 255, max(0.30, calc(0.55 * var(--fg-opacity))));
+  --subtle-foreground: rgba(255, 255, 255, max(0.24, calc(0.4 * var(--fg-opacity))));
   --card: var(--muted);
   --card-foreground: var(--foreground);
   --popover: rgba(var(--bg-glass-rgb-active), 1);
@@ -49,39 +32,26 @@
   --primary-foreground: rgba(255, 255, 255, 0.98);
   --secondary: rgba(255, 255, 255, calc(0.06 * var(--chrome-opacity)));
   --secondary-foreground: var(--foreground);
-  --accent-bg: rgba(255, 255, 255, calc(0.06 * var(--chrome-opacity)));
+  --accent-bg: var(--secondary);
   --destructive: rgba(var(--critical-rgb), var(--accent-opacity));
-  --destructive-foreground: rgba(255, 255, 255, 0.98);
+  --destructive-foreground: var(--primary-foreground);
   --success: rgba(var(--ok-rgb), var(--accent-opacity));
   --warning: rgba(var(--warn-rgb), var(--accent-opacity));
   --border: rgba(255, 255, 255, max(0.06, calc(0.1 * var(--chrome-opacity))));
-  --border-soft: rgba(
-    255,
-    255,
-    255,
-    max(0.05, calc(0.07 * var(--chrome-opacity)))
-  );
+  --border-soft: rgba(255, 255, 255, max(0.05, calc(0.07 * var(--chrome-opacity))));
   --input: var(--border);
   --ring: rgba(var(--accent-rgb), max(0.28, calc(0.55 * var(--accent-opacity))));
   --ring-offset: rgba(var(--bg-glass-rgb-active), 0.9);
 
-  /* Status (legacy names kept for tracks / levels) */
   --text: var(--foreground);
   --text-secondary: var(--muted-foreground);
   --text-tertiary: var(--subtle-foreground);
-  /* Srgb baseline fallback */
   --ok: var(--success);
   --caution: rgba(var(--caution-rgb), var(--accent-opacity));
   --warn: var(--warning);
   --critical: var(--destructive);
-  --reset: rgba(
-    var(--reset-rgb),
-    max(0.36, calc(0.88 * var(--accent-opacity)))
-  );
+  --reset: rgba(var(--reset-rgb), max(0.36, calc(0.88 * var(--accent-opacity))));
 
-  /* Bencho philosophy: OKLCH perceptual uniformity.
-     Lightness parity (L ≈ 0.74–0.78) across safe/warn/critical so warnings do not
-     flare while critical reds sink into dark background. */
   @supports (color: color-mix(in oklch, white, black)) {
     --ok: color-mix(in oklch, oklch(0.78 0.165 142.5) calc(100% * var(--accent-opacity)), transparent);
     --caution: color-mix(in oklch, oklch(0.84 0.16 95) calc(100% * var(--accent-opacity)), transparent);
@@ -89,6 +59,7 @@
     --critical: color-mix(in oklch, oklch(0.74 0.20 25.4) calc(100% * var(--accent-opacity)), transparent);
     --reset: color-mix(in oklch, oklch(0.75 0.185 24.8) calc(100% * max(0.36, calc(0.88 * var(--accent-opacity)))), transparent);
   }
+
   --accent: var(--primary);
   --bg-hover: var(--secondary);
   --bg-section: var(--muted);
@@ -102,28 +73,17 @@
   --radius-card: var(--radius-xl);
   --radius-full: 9999px;
 
-
-  /* Spacing scale (4px base) — prefer steps over ad-hoc px */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
-
-  /*
-   * Two-line usage row — fr shares (EconomyWarRoom pattern).
-   * Row 1: name | period (30D / WEEK) | refill
-   * Row 2: bar | pct
-   */
   --row-col-gap: 4px;
   --row-row-gap: 7px;
   --usage-row-gap: var(--space-2);
-
-  /* Motion */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --duration-fast: 0.12s;
   --duration-normal: 0.15s;
 
-  /* Pretendard bundled via fonts.css; system stack is fallback only */
   font-family: "Pretendard", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 

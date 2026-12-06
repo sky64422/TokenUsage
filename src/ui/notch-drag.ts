@@ -3,11 +3,7 @@ import { logCaptureEvent } from "./capture-log.ts";
 import { invoke } from "@tauri-apps/api/core";
 
 export interface DragNotice {
-  id: number;
-  active: boolean;
-  finished: boolean;
-  placement: NotchPlacement;
-  error: string | null;
+  id: number; active: boolean; finished: boolean; placement: NotchPlacement; error: string | null;
 }
 type PointerCapture = Pick<Element, "setPointerCapture" | "hasPointerCapture" | "releasePointerCapture">;
 interface DragHandlers {
@@ -19,36 +15,25 @@ interface DragHandlers {
   fail: (error: unknown) => void;
 }
 
-/** Owns the gesture session; native physical coordinates still own placement. */
 export function createNotchDrag(handlers: DragHandlers) {
-  let sessionId: number | null = null;
-  let nextId = Date.now();
-  let pressed: number | null = null;
+  let sessionId: number | null = null, nextId = Date.now(), pressed: number | null = null;
   let captured: { element: PointerCapture; id: number } | null = null;
-  let start = { x: 0, y: 0 };
-  let suppressClick = false;
-  let armed = false;
-  let dragging = false;
-  let disposed = false;
+  let start = { x: 0, y: 0 }, suppressClick = false, armed = false, dragging = false, disposed = false;
   let chain: Promise<void> = Promise.resolve();
   const paint = () => handlers.onState({ armed, dragging });
-  function releaseCapture() {
-    const previous = captured;
-    captured = null;
+  const releaseCapture = () => {
+    const prev = captured; captured = null;
     try {
-      if (previous?.element.hasPointerCapture(previous.id)) {
-        logCaptureEvent("POINTER", `releasePointerCapture id=${previous.id}`);
-        previous.element.releasePointerCapture(previous.id);
+      if (prev?.element.hasPointerCapture(prev.id)) {
+        logCaptureEvent("POINTER", `releasePointerCapture id=${prev.id}`);
+        prev.element.releasePointerCapture(prev.id);
       }
-    } catch (e) {
-      logCaptureEvent("POINTER", `releasePointerCapture error: ${e}`);
-    }
-  }
-  function finish(cancel: boolean) {
+    } catch (e) { logCaptureEvent("POINTER", `releasePointerCapture error: ${e}`); }
+  };
+  const finish = (cancel: boolean) => {
     const id = sessionId;
-    if (id === null) return;
-    chain = chain.then(() => handlers.finish(id, cancel)).catch(handlers.fail);
-  }
+    if (id !== null) chain = chain.then(() => handlers.finish(id, cancel)).catch(handlers.fail);
+  };
   return {
     get sessionId() { return sessionId; },
     get dragging() { return dragging; },
@@ -56,98 +41,62 @@ export function createNotchDrag(handlers: DragHandlers) {
     cancel() {
       if (sessionId === null && pressed === null) return;
       logCaptureEvent("DRAG", `cancel() called (sessionId=${sessionId}, pressed=${pressed})`);
-      armed = dragging = false;
-      pressed = null;
-      releaseCapture();
-      paint();
-      finish(true);
-      sessionId = null;
+      armed = dragging = false; pressed = null;
+      releaseCapture(); paint(); finish(true); sessionId = null;
       void invoke("release_liquid_backdrop");
       void invoke("yield_notch_focus", { forwardEscape: false });
     },
     start(pointer: { id: number; x: number; y: number; capture: PointerCapture }): boolean {
       if (disposed || sessionId !== null) return false;
       const id = ++nextId;
-      sessionId = id;
-      pressed = pointer.id;
-      suppressClick = false;
-      start = { x: pointer.x, y: pointer.y };
+      sessionId = id; pressed = pointer.id; suppressClick = false; start = { x: pointer.x, y: pointer.y };
       handlers.onStart();
       captured = { element: pointer.capture, id: pointer.id };
       logCaptureEvent("DRAG", `start() sessionId=${id} pointerId=${pointer.id} acquired setPointerCapture`);
       captured.element.setPointerCapture(pointer.id);
       chain = chain.then(() => handlers.begin(id)).catch(error => {
-        if (sessionId === id) {
-          sessionId = null;
-          pressed = null;
-          releaseCapture();
-          armed = false;
-          paint();
-        }
+        if (sessionId === id) { sessionId = pressed = null; releaseCapture(); armed = false; paint(); }
         handlers.fail(error);
       });
       return true;
     },
     move(pointerId: number, x: number, y: number, threshold: number) {
-      if (pointerId !== pressed) return;
-      if (Math.hypot(x - start.x, y - start.y) >= threshold) {
-        suppressClick = true;
-        armed = true;
-        paint();
+      if (pointerId === pressed && Math.hypot(x - start.x, y - start.y) >= threshold) {
+        suppressClick = armed = true; paint();
       }
     },
     end(pointerId: number, cancel: boolean, released = false) {
       if (pointerId !== pressed) return;
       if (released) pressed = null;
-      armed = false;
-      paint();
-      finish(cancel);
-      if (released) {
-        void invoke("yield_notch_focus", { forwardEscape: false });
-      }
+      armed = false; paint(); finish(cancel);
+      if (released) void invoke("yield_notch_focus", { forwardEscape: false });
     },
     finish,
     notice(event: DragNotice) {
       if (disposed || event.id !== sessionId) return;
       if (event.active) suppressClick = true;
       dragging = event.active && !event.finished;
-      if (event.finished) {
-        armed = false;
-        sessionId = null;
-        pressed = null;
-        releaseCapture();
-      }
+      if (event.finished) { armed = false; sessionId = pressed = null; releaseCapture(); }
       paint();
       handlers.onNotice(event);
     },
-    consumeClick(detail: number) {
-      const suppress = suppressClick && detail !== 0;
-      suppressClick = false;
-      return suppress;
-    },
+    consumeClick(detail: number) { const suppress = suppressClick && detail !== 0; suppressClick = false; return suppress; },
     settled: () => chain,
     destroy() {
       if (disposed) return;
-      finish(true);
-      disposed = true;
-      sessionId = null;
-      pressed = null;
-      releaseCapture();
-      armed = dragging = false;
-      paint();
+      finish(true); disposed = true; sessionId = pressed = null; releaseCapture(); armed = dragging = false; paint();
     },
   };
 }
 
-/** Bind browser input and release every registration with the gesture owner. */
 export function mountNotchDrag(
   rail: HTMLElement,
   getLayout: () => NotchLayout | undefined,
   handlers: Omit<DragHandlers, "onState">,
 ) {
   const events = new AbortController();
-  let snapTimer: ReturnType<typeof setTimeout> | null = null;
-  let wasDragging = false;
+  const opts = { signal: events.signal };
+  let snapTimer: ReturnType<typeof setTimeout> | null = null, wasDragging = false;
   const triggerSnapSlosh = () => {
     rail.classList.remove("is-snapped");
     void rail.offsetWidth;
@@ -161,10 +110,7 @@ export function mountNotchDrag(
       if (event.finished) {
         void invoke("release_liquid_backdrop");
         void invoke("yield_notch_focus", { forwardEscape: false });
-      }
-      if (wasDragging && event.finished) {
-        triggerSnapSlosh();
-        wasDragging = false;
+        if (wasDragging) { triggerSnapSlosh(); wasDragging = false; }
       }
       handlers.onNotice(event);
     },
@@ -174,61 +120,36 @@ export function mountNotchDrag(
       if (dragging) wasDragging = true;
     },
   });
-  const cancelDrag = () => {
-    wasDragging = false;
-    drag.cancel();
-  };
-  const options = { signal: events.signal };
+  const cancelDrag = () => { wasDragging = false; drag.cancel(); };
+
   rail.addEventListener("pointerdown", e => {
-    if (e.button !== 0 || !getLayout()) return;
-    logCaptureEvent("POINTER", `pointerdown id=${e.pointerId} button=${e.button}`);
-    drag.start({ id: e.pointerId, x: e.screenX, y: e.screenY, capture: e.target as Element });
-  }, options);
+    if (e.button === 0 && getLayout()) drag.start({ id: e.pointerId, x: e.screenX, y: e.screenY, capture: e.target as Element });
+  }, opts);
   rail.addEventListener("pointermove", e => {
-    const layout = getLayout();
-    if (layout) drag.move(e.pointerId, e.screenX, e.screenY, layout.metrics.drag_threshold);
-  }, options);
-  rail.addEventListener("pointerup", e => {
-    logCaptureEvent("POINTER", `pointerup id=${e.pointerId}`);
-    drag.end(e.pointerId, false, true);
-  }, options);
-  rail.addEventListener("pointercancel", e => {
-    logCaptureEvent("POINTER", `pointercancel id=${e.pointerId} -> cancel drag`);
-    cancelDrag();
-  }, options);
-  rail.addEventListener("lostpointercapture", e => {
-    logCaptureEvent("POINTER", `lostpointercapture id=${e.pointerId} buttons=${e.buttons}`);
-    if (drag.pressedPointerId === e.pointerId) cancelDrag();
-  }, options);
-  window.addEventListener("blur", () => {
-    logCaptureEvent("FOCUS", "window blur during drag");
-    if (drag.pressedPointerId !== null) cancelDrag();
-  }, options);
+    const l = getLayout();
+    if (l) drag.move(e.pointerId, e.screenX, e.screenY, l.metrics.drag_threshold);
+  }, opts);
+  rail.addEventListener("pointerup", e => drag.end(e.pointerId, false, true), opts);
+  rail.addEventListener("pointercancel", () => cancelDrag(), opts);
+  rail.addEventListener("lostpointercapture", e => { if (drag.pressedPointerId === e.pointerId) cancelDrag(); }, opts);
+  window.addEventListener("blur", () => { if (drag.pressedPointerId !== null) cancelDrag(); }, opts);
   window.addEventListener("keydown", e => {
     if (e.key === "Escape" || e.key === "PrintScreen") {
-      logCaptureEvent("KEY", `${e.key} pressed -> drag.cancel() & yield focus`);
       cancelDrag();
       (typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null)?.blur();
       void invoke("yield_notch_focus", { forwardEscape: e.key === "Escape" });
     } else if (e.key === "Alt" || (e.altKey && e.key === "`")) {
-      logCaptureEvent("KEY", `${e.key} (Alt combo) pressed -> yield focus`);
       void invoke("yield_notch_focus", { forwardEscape: false });
-    } else if (e.altKey || e.ctrlKey || e.metaKey) {
-      logCaptureEvent("KEY", `modifier keydown key=${e.key} alt=${e.altKey} ctrl=${e.ctrlKey}`);
     }
-  }, { ...options, capture: true });
+  }, { ...opts, capture: true });
   rail.addEventListener("click", e => {
-    if (drag.consumeClick(e.detail)) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    }
-  }, { ...options, capture: true });
+    if (drag.consumeClick(e.detail)) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, { ...opts, capture: true });
+
   return {
     get sessionId() { return drag.sessionId; },
     get dragging() { return drag.dragging; },
-    cancel: cancelDrag,
-    finish: drag.finish,
-    notice: drag.notice,
+    cancel: cancelDrag, finish: drag.finish, notice: drag.notice,
     destroy() {
       events.abort();
       if (snapTimer) clearTimeout(snapTimer);

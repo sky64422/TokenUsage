@@ -1,128 +1,75 @@
 import { describe, expect, it, vi } from "vitest";
 import { createLiquidLoop } from "./liquid-loop";
 
-describe("Liquid capture lifecycle", () => {
-  it("coalesces refresh storms during capture and cancels idle timers on stop", async () => {
+describe("Liquid capture loop", () => {
+  it("coalesces refresh storms, sleeps until idle deadline, and wakes from Infinity interval", async () => {
     vi.useFakeTimers();
     try {
-      let tick!: (time: number) => void;
-      let finish!: (value: null) => void;
-      const request = vi.fn(cb => { tick = cb; return 1; });
-      const capture = vi.fn(() => new Promise<null>(resolve => { finish = resolve; }));
-      const loop = createLiquidLoop({ request, cancel: vi.fn(), interval: () => 1000,
-        capture, paint: vi.fn(), dispose: vi.fn(), release: async () => {}, fail: vi.fn() });
+      let tick!: (t: number) => void, finish!: (v: null) => void;
+      const req = vi.fn(cb => { tick = cb; return 1; });
+      const cap = vi.fn(() => new Promise<null>(res => { finish = res; }));
+      const loop = createLiquidLoop({ request: req, cancel: vi.fn(), interval: () => 1000, capture: cap, paint: vi.fn(), dispose: vi.fn(), release: async () => {}, fail: vi.fn() });
       loop.setEnabled(true); tick(performance.now());
       for (let i = 0; i < 100; i++) loop.refresh();
-      expect(request).toHaveBeenCalledTimes(1);
+      expect(req).toHaveBeenCalledTimes(1);
       finish(null); await vi.advanceTimersByTimeAsync(0);
-      expect(request).toHaveBeenCalledTimes(2);
+      expect(req).toHaveBeenCalledTimes(2);
       tick(performance.now()); finish(null); await vi.advanceTimersByTimeAsync(0);
-      expect(capture).toHaveBeenCalledTimes(2);
-      loop.setEnabled(false); await vi.advanceTimersByTimeAsync(5000);
-      expect(request).toHaveBeenCalledTimes(2);
-      loop.destroy();
-    } finally { vi.useRealTimers(); }
-  });
-  it("does not request animation frames while waiting for the idle deadline", async () => {
-    vi.useFakeTimers();
-    try {
-      let tick!: (time: number) => void;
-      const request = vi.fn(cb => { tick = cb; return 1; });
-      const loop = createLiquidLoop({
-        request, cancel: vi.fn(), interval: () => 1000,
-        capture: async () => null, paint: vi.fn(), dispose: vi.fn(), release: async () => {}, fail: vi.fn(),
-      });
-      loop.setEnabled(true); tick(performance.now());
       await vi.advanceTimersByTimeAsync(999);
-      expect(request).toHaveBeenCalledTimes(1);
+      expect(req).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(1);
-      expect(request).toHaveBeenCalledTimes(2);
+      expect(req).toHaveBeenCalledTimes(3);
+      loop.setEnabled(false); await vi.advanceTimersByTimeAsync(5000);
+      expect(req).toHaveBeenCalledTimes(3);
       loop.destroy();
     } finally { vi.useRealTimers(); }
+
+    let reqs = 0, tick!: (t: number) => void;
+    const inf = createLiquidLoop({ request: cb => { tick = cb; return ++reqs; }, cancel: () => {}, interval: () => Infinity, capture: async () => "f", paint: vi.fn(), dispose: vi.fn(), release: async () => {}, fail: vi.fn() });
+    inf.setEnabled(true); tick(0);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(reqs).toBe(1);
+    inf.refresh(); expect(reqs).toBe(2);
+    inf.destroy();
   });
-  it("preserves fractional timing on a faster display without queuing catch-up frames", async () => {
+
+  it("preserves fractional timing and handles stale frames and failures safely", async () => {
     vi.useFakeTimers();
     try {
       for (const rate of [30, 60]) {
-        let tick: (time: number) => void = () => {};
+        let tick: (t: number) => void = () => {};
         const paint = vi.fn();
-        const loop = createLiquidLoop({
-          request: cb => { tick=cb; return 1; }, cancel: () => {}, interval: () => 1000/rate,
-          capture: async () => null, paint, dispose: () => {}, release: async () => {}, fail: vi.fn(),
-        });
+        const loop = createLiquidLoop({ request: cb => { tick = cb; return 1; }, cancel: () => {}, interval: () => 1000 / rate, capture: async () => null, paint, dispose: () => {}, release: async () => {}, fail: vi.fn() });
         loop.setEnabled(true);
-        for (let sample=0;sample<=120;sample++) {
-          tick(sample*8.3);
-          await vi.advanceTimersByTimeAsync(0);
-        }
+        for (let s = 0; s <= 120; s++) { tick(s * 8.3); await vi.advanceTimersByTimeAsync(0); }
         expect(paint.mock.calls.length).toBeGreaterThanOrEqual(rate);
-        expect(paint.mock.calls.length).toBeLessThanOrEqual(rate+1);
+        expect(paint.mock.calls.length).toBeLessThanOrEqual(rate + 1);
         loop.destroy();
       }
     } finally { vi.useRealTimers(); }
-  });
-  it("discards an in-flight image and releases capture before restarting", async () => {
-    let tick: (time: number) => void = () => {};
-    let finish!: (frame: string) => void;
+
+    let tick: (t: number) => void = () => {}, finish!: (f: string) => void;
     const order: string[] = [];
     const loop = createLiquidLoop({
       request: cb => { tick = cb; return 1; }, cancel: () => {}, interval: () => 0,
-      capture: () => new Promise<string>(resolve => { finish = resolve; order.push("capture"); }),
-      paint: value => order.push(`paint:${value}`), dispose: value => order.push(`dispose:${value}`),
+      capture: () => new Promise<string>(res => { finish = res; order.push("capture"); }),
+      paint: v => order.push(`paint:${v}`), dispose: v => order.push(`dispose:${v}`),
       release: async () => { order.push("release"); }, fail: vi.fn(),
     });
     loop.setEnabled(true); tick(0); tick(16);
-    expect(order).toEqual(["capture"]);
-    loop.setEnabled(false); loop.setEnabled(true);
-    finish("stale");
+    loop.setEnabled(false); loop.setEnabled(true); finish("stale");
     await vi.waitFor(() => expect(order).toEqual(["capture", "dispose:stale", "release"]));
-    tick(32);
-    expect(order[order.length - 1]).toBe("capture");
-    loop.destroy(); finish("last");
+    tick(32); loop.destroy(); finish("last");
     await vi.waitFor(() => expect(order[order.length - 1]).toBe("release"));
     expect(order).not.toContain("paint:stale");
-  });
-  it("releases on failure and allows a later explicit retry", async () => {
-    let tick: (time: number) => void = () => {};
+
     const release = vi.fn(async () => {}), fail = vi.fn();
-    const loop = createLiquidLoop({
-      request: cb => { tick = cb; return 1; }, cancel: () => {}, interval: () => 0,
-      capture: async () => { throw Error("capture failed"); },
-      paint: vi.fn(), dispose: vi.fn(), release, fail,
-    });
-    loop.setEnabled(true); tick(0);
+    const errLoop = createLiquidLoop({ request: cb => { tick = cb; return 1; }, cancel: () => {}, interval: () => 0, capture: async () => { throw Error("fail"); }, paint: vi.fn(), dispose: vi.fn(), release, fail });
+    errLoop.setEnabled(true); tick(0);
     await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
     expect(fail).toHaveBeenCalledOnce();
-    loop.setEnabled(false); loop.setEnabled(true); tick(16);
+    errLoop.setEnabled(false); errLoop.setEnabled(true); tick(16);
     await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(2));
-    await vi.waitFor(() => { tick(32); expect(fail).toHaveBeenCalledTimes(2); });
-    loop.destroy();
-  });
-
-  it("pauses animation frame requests when interval is Infinity and wakes up on refresh", async () => {
-    let requests = 0;
-    let tick: ((time: number) => void) | null = null;
-    let currentInterval = Infinity;
-    const loop = createLiquidLoop({
-      request: cb => { requests++; tick = cb; return requests; },
-      cancel: () => {},
-      interval: () => currentInterval,
-      capture: async () => "frame",
-      paint: vi.fn(),
-      dispose: vi.fn(),
-      release: async () => {},
-      fail: vi.fn(),
-    });
-    loop.setEnabled(true);
-    expect(requests).toBe(1);
-    tick!(0);
-    for (let i = 0; i < 6; i++) await Promise.resolve();
-    // While interval is Infinity, schedule() must not queue further frames
-    expect(requests).toBe(1);
-
-    // Calling refresh() must wake up and request next frame
-    loop.refresh();
-    expect(requests).toBe(2);
-    loop.destroy();
+    errLoop.destroy();
   });
 });

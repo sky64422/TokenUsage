@@ -14,64 +14,62 @@ use std::{
 };
 
 const DISCOVERY_SECONDS: i64 = 30;
-const ANTIGRAVITY_RUNNING_SECONDS: i64 = 45;
-const ANTIGRAVITY_RECENT_SECONDS: i64 = 120;
+const AGY_RUNNING_SECONDS: i64 = 45;
+const AGY_RECENT_SECONDS: i64 = 120;
 const MAX_TAIL_BYTES: u64 = 128 * 1024;
 const MAX_SESSIONS: usize = 64;
 const MAX_AGY_TRACKED: usize = 16;
 const MAX_DISCOVERY_ENTRIES: usize = 4096;
 
+type FileSig = Option<(u64, SystemTime)>;
+
+fn file_sig(path: &Path) -> FileSig {
+    let m = fs::metadata(path).ok()?;
+    m.is_file().then(|| m.modified().ok().map(|t| (m.len(), t)))?
+}
+
+fn is_stale(last: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    last.is_none_or(|t| now < t || now - t >= Duration::seconds(DISCOVERY_SECONDS))
+}
+
 #[derive(Default)]
 struct TrackedFile {
-    signature: Option<(u64, SystemTime)>,
+    signature: FileSig,
     offset: u64,
     evidence: Evidence,
 }
 
 impl TrackedFile {
     fn refresh(&mut self, path: &Path, provider: ProviderId) {
-        let result = (|| -> std::io::Result<()> {
+        let ok = (|| -> std::io::Result<()> {
             let meta = fs::metadata(path)?;
-            let signature = (meta.len(), meta.modified()?);
-            if self.signature == Some(signature) {
+            if self.signature == Some((meta.len(), meta.modified()?)) {
                 return Ok(());
             }
             let mut file = fs::File::open(path)?;
-            let metadata = file.metadata()?;
-            let len = metadata.len();
-            let signature = (len, metadata.modified()?);
-            if self.signature == Some(signature) {
+            let meta = file.metadata()?;
+            let (len, sig) = (meta.len(), (meta.len(), meta.modified()?));
+            if self.signature == Some(sig) {
                 return Ok(());
             }
-            let reset = self
-                .signature
-                .is_some_and(|previous| signature.0 <= previous.0);
+            let reset = self.signature.is_some_and(|prev| sig.0 <= prev.0);
             if reset {
                 self.evidence = Evidence::default();
                 self.offset = 0;
             }
-            let tail_start = len.saturating_sub(MAX_TAIL_BYTES);
-            let read_start = if !reset && self.offset > tail_start && self.offset <= len {
-                self.offset
-            } else {
-                tail_start
-            };
+            let tail = len.saturating_sub(MAX_TAIL_BYTES);
+            let read_start = if !reset && self.offset > tail && self.offset <= len { self.offset } else { tail };
             let to_read = (len - read_start).min(MAX_TAIL_BYTES);
             file.seek(SeekFrom::Start(read_start))?;
             let mut bytes = Vec::with_capacity(to_read as usize);
             file.take(to_read).read_to_end(&mut bytes)?;
-            let skip_partial_first = read_start > 0 && read_start != self.offset;
-            let start = if skip_partial_first {
-                bytes
-                    .iter()
-                    .position(|b| *b == b'\n')
-                    .map_or(bytes.len(), |i| i + 1)
+            let start = if read_start > 0 && read_start != self.offset {
+                bytes.iter().position(|b| *b == b'\n').map_or(bytes.len(), |i| i + 1)
             } else {
                 0
             };
             let slice = &bytes[start..];
-            let invalidations = self.evidence.ingest(provider, slice);
-            if invalidations > 0 {
+            if self.evidence.ingest(provider, slice) > 0 {
                 crate::infrastructure::providers::quota::grok_fetch::clear_cache();
             }
             if let Some(last_nl) = slice.iter().rposition(|b| *b == b'\n') {
@@ -79,19 +77,15 @@ impl TrackedFile {
             } else if reset {
                 self.offset = 0;
             }
-            self.signature = Some(signature);
+            self.signature = Some(sig);
             Ok(())
         })();
-        if result.is_err() {
+        if ok.is_err() {
             // Unreadable is unknown, never an idle or busy fallback.
-            self.evidence = Evidence::default();
-            self.signature = None;
-            self.offset = 0;
+            *self = Self::default();
         }
     }
 }
-
-type FileSig = Option<(u64, SystemTime)>;
 
 #[derive(Default)]
 struct CodexDbCache {
@@ -108,67 +102,46 @@ struct AgyCache {
 
 impl AgyCache {
     fn sample(&mut self, gemini_dir: &Path, now: DateTime<Utc>) -> (ActivityState, Option<DateTime<Utc>>) {
-        let stale = self
-            .last_discovery
-            .is_none_or(|last| now < last || now - last >= Duration::seconds(DISCOVERY_SECONDS));
+        let stale = is_stale(self.last_discovery, now);
         let brain_changed = !stale
             && (self.brain_dirs.is_empty()
-                || self
-                    .brain_dirs
-                    .iter()
-                    .any(|(dir, prev)| fs::metadata(dir).ok().and_then(|m| m.modified().ok()) != *prev));
+                || self.brain_dirs.iter().any(|(d, prev)| {
+                    fs::metadata(d).ok().and_then(|m| m.modified().ok()) != *prev
+                }));
         if stale || brain_changed {
             self.rediscover(gemini_dir);
             self.last_discovery = Some(now);
         }
-        let mut newest: Option<DateTime<Utc>> = None;
-        for transcript in &self.transcripts {
-            if let Ok(meta) = fs::metadata(transcript) {
-                if let Ok(modified) = meta.modified() {
-                    let dt: DateTime<Utc> = modified.into();
-                    if newest.is_none_or(|prev| dt > prev) {
-                        newest = Some(dt);
-                    }
-                }
-            }
-        }
+        let newest = self
+            .transcripts
+            .iter()
+            .filter_map(|t| fs::metadata(t).ok()?.modified().ok().map(DateTime::<Utc>::from))
+            .max();
         classify_antigravity(newest, now)
     }
 
     fn rediscover(&mut self, gemini_dir: &Path) {
         self.brain_dirs.clear();
         self.transcripts.clear();
-        let Ok(rd) = fs::read_dir(gemini_dir) else {
-            return;
-        };
+        let Ok(rd) = fs::read_dir(gemini_dir) else { return };
         let mut candidates: Vec<(SystemTime, PathBuf)> = Vec::new();
         for entry in rd.flatten() {
             if !entry.file_name().to_string_lossy().starts_with("antigravity") {
                 continue;
             }
-            let brain_dir = entry.path().join("brain");
-            let brain_mtime = fs::metadata(&brain_dir).ok().and_then(|m| m.modified().ok());
-            let Ok(brain_rd) = fs::read_dir(&brain_dir) else {
-                continue;
-            };
-            self.brain_dirs.push((brain_dir, brain_mtime));
+            let brain = entry.path().join("brain");
+            let mtime = fs::metadata(&brain).ok().and_then(|m| m.modified().ok());
+            let Ok(brain_rd) = fs::read_dir(&brain) else { continue };
+            self.brain_dirs.push((brain, mtime));
             for conv in brain_rd.flatten() {
-                let transcript = conv
-                    .path()
-                    .join(".system_generated")
-                    .join("logs")
-                    .join("transcript.jsonl");
-                if let Ok(modified) = fs::metadata(&transcript).and_then(|m| m.modified()) {
-                    candidates.push((modified, transcript));
+                let path = conv.path().join(".system_generated/logs/transcript.jsonl");
+                if let Ok(modified) = fs::metadata(&path).and_then(|m| m.modified()) {
+                    candidates.push((modified, path));
                 }
             }
         }
-        if candidates.len() > MAX_AGY_TRACKED {
-            candidates.select_nth_unstable_by_key(MAX_AGY_TRACKED, |b| std::cmp::Reverse(b.0));
-            candidates.truncate(MAX_AGY_TRACKED);
-        }
-        self.transcripts
-            .extend(candidates.into_iter().map(|(_, path)| path));
+        trim_newest(&mut candidates, MAX_AGY_TRACKED);
+        self.transcripts.extend(candidates.into_iter().map(|(_, p)| p));
     }
 }
 
@@ -211,10 +184,7 @@ impl ActivityMonitor {
     /// files are not parsed again, but TTLs are evaluated on every sample.
     pub fn sample(&mut self, now: DateTime<Utc>) -> Vec<ProviderActivity> {
         if !self.disabled {
-            if self
-                .last_discovery
-                .is_none_or(|last| now < last || now - last >= Duration::seconds(DISCOVERY_SECONDS))
-            {
+            if is_stale(self.last_discovery, now) {
                 self.discover(now);
                 self.last_discovery = Some(now);
             }
@@ -222,83 +192,56 @@ impl ActivityMonitor {
                 tracked.refresh(path, *provider);
             }
         }
-        let agy_result = if self.disabled {
+        let agy = if self.disabled {
             (ActivityState::Unknown, None)
         } else if let Some(root) = self.agy_root.clone() {
             self.agy_cache.sample(&root, now)
         } else {
             (ActivityState::Unknown, None)
         };
-        let codex_db_act = if !self.disabled {
-            self.check_codex_db(now)
-        } else {
-            None
-        };
+        let codex_db = (!self.disabled).then(|| self.check_codex_db(now)).flatten();
+
         ProviderId::all()
             .into_iter()
             .map(|provider| {
                 if provider == ProviderId::Agy {
-                    ProviderActivity {
-                        provider_id: ProviderId::Agy,
-                        state: agy_result.0,
-                        observed_at: agy_result.1,
-                    }
-                } else if provider == ProviderId::Codex {
-                    if let Some(act) = codex_db_act.clone() {
+                    return ProviderActivity { provider_id: provider, state: agy.0, observed_at: agy.1 };
+                }
+                if provider == ProviderId::Codex {
+                    if let Some(act) = codex_db.clone() {
                         return act;
                     }
-                    aggregate(
-                        provider,
-                        self.files
-                            .iter()
-                            .filter(|((id, _), _)| *id == provider)
-                            .map(|(_, file)| &file.evidence),
-                        now,
-                    )
-                } else {
-                    aggregate(
-                        provider,
-                        self.files
-                            .iter()
-                            .filter(|((id, _), _)| *id == provider)
-                            .map(|(_, file)| &file.evidence),
-                        now,
-                    )
                 }
+                aggregate(
+                    provider,
+                    self.files.iter().filter(|((id, _), _)| *id == provider).map(|(_, f)| &f.evidence),
+                    now,
+                )
             })
             .collect()
     }
 
     fn check_codex_db(&mut self, now: DateTime<Utc>) -> Option<ProviderActivity> {
         let db_path = self.codex_db.as_ref()?;
-        let db_sig = fs::metadata(db_path)
-            .ok()
-            .filter(|m| m.is_file())
-            .and_then(|m| Some((m.len(), m.modified().ok()?)));
+        let db_sig = file_sig(db_path);
         if db_sig.is_none() {
             self.codex_db_cache = CodexDbCache::default();
             return None;
         }
         let mut wal_os = db_path.as_os_str().to_os_string();
         wal_os.push("-wal");
-        let wal_sig = fs::metadata(PathBuf::from(wal_os))
-            .ok()
-            .and_then(|m| Some((m.len(), m.modified().ok()?)));
-        let combined = (db_sig, wal_sig);
+        let combined = (db_sig, file_sig(&PathBuf::from(wal_os)));
         if self.codex_db_cache.sig != Some(combined) {
             self.codex_db_cache.started_at = query_codex_db(db_path);
             self.codex_db_cache.sig = Some(combined);
         }
-        let started_at = self.codex_db_cache.started_at?;
-        // Guard against stale inProgress turns left behind after app crashes (older than 10 minutes)
-        if now >= started_at && now - started_at <= Duration::minutes(10) {
-            return Some(ProviderActivity {
-                provider_id: ProviderId::Codex,
-                state: ActivityState::Running,
-                observed_at: Some(started_at),
-            });
-        }
-        None
+        let started = self.codex_db_cache.started_at?;
+        // Guard against stale inProgress turns left behind after crashes (>10m).
+        (now >= started && now - started <= Duration::minutes(10)).then_some(ProviderActivity {
+            provider_id: ProviderId::Codex,
+            state: ActivityState::Running,
+            observed_at: Some(started),
+        })
     }
 
     fn discover(&mut self, now: DateTime<Utc>) {
@@ -309,43 +252,28 @@ impl ActivityMonitor {
             match provider {
                 ProviderId::Codex => {
                     if let Some(root) = &self.codex_root {
-                        // Fixed date directories avoid walking years of session history.
-                        // CLI date directories may follow local time across UTC midnight.
                         for day in [now, now + Duration::days(1), now - Duration::days(1)] {
-                            collect(
-                                &root.join(day.format("%Y/%m/%d").to_string()),
-                                0,
-                                &mut budget,
-                                &mut candidates,
-                            );
+                            collect(&root.join(day.format("%Y/%m/%d").to_string()), 0, &mut budget, &mut candidates, is_jsonl);
                         }
                     }
                 }
                 ProviderId::Claude => {
                     if let Some(root) = &self.claude_root {
-                        collect(root, 1, &mut budget, &mut candidates);
+                        collect(root, 1, &mut budget, &mut candidates, is_jsonl);
                     }
                 }
                 ProviderId::Grok => {
                     if let Some(root) = &self.grok_root {
-                        collect_grok(root, 2, &mut budget, &mut candidates);
+                        collect(root, 2, &mut budget, &mut candidates, |p| p.file_name().is_some_and(|n| n == "events.jsonl"));
                     }
                 }
                 _ => {}
             }
-            if candidates.len() > MAX_SESSIONS {
-                candidates.select_nth_unstable_by_key(MAX_SESSIONS, |b| std::cmp::Reverse(b.0));
-                candidates.truncate(MAX_SESSIONS);
-            }
-            selected.extend(candidates.into_iter().map(|(_, path)| (provider, path)));
+            trim_newest(&mut candidates, MAX_SESSIONS);
+            selected.extend(candidates.into_iter().map(|(_, p)| (provider, p)));
         }
-        // Keep recently observed sessions across date rollover/discovery caps.
-        self.files.retain(|key, file| {
-            selected.contains(key)
-                || matches!(
-                    file.evidence.state(now),
-                    ActivityState::Running | ActivityState::Recent
-                )
+        self.files.retain(|k, f| {
+            selected.contains(k) || matches!(f.evidence.state(now), ActivityState::Running | ActivityState::Recent)
         });
         for key in selected {
             self.files.entry(key).or_default();
@@ -353,50 +281,51 @@ impl ActivityMonitor {
     }
 }
 
+fn is_jsonl(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "jsonl")
+}
+
+fn trim_newest(candidates: &mut Vec<(SystemTime, PathBuf)>, max: usize) {
+    if candidates.len() > max {
+        candidates.select_nth_unstable_by_key(max, |b| std::cmp::Reverse(b.0));
+        candidates.truncate(max);
+    }
+}
+
 fn query_codex_db(db_path: &Path) -> Option<DateTime<Utc>> {
     let conn = rusqlite::Connection::open_with_flags(
         db_path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .ok()?;
+    ).ok()?;
     let mut stmt = conn
         .prepare("SELECT started_at FROM thread_turns WHERE status = 'inProgress' ORDER BY started_at DESC LIMIT 1")
         .ok()?;
-    let mut rows = stmt.query([]).ok()?;
-    if let Ok(Some(row)) = rows.next() {
-        let started_raw: i64 = row.get(0).unwrap_or(0);
-        if started_raw <= 0 {
-            return None;
-        }
-        return if started_raw > 10_000_000_000 {
-            DateTime::from_timestamp_millis(started_raw)
-        } else {
-            DateTime::from_timestamp(started_raw, 0)
-        };
+    let raw: i64 = stmt.query([]).ok()?.next().ok()??.get(0).unwrap_or(0);
+    if raw <= 0 {
+        None
+    } else if raw > 10_000_000_000 {
+        DateTime::from_timestamp_millis(raw)
+    } else {
+        DateTime::from_timestamp(raw, 0)
     }
-    None
 }
 
-fn collect(root: &Path, depth: usize, budget: &mut usize, files: &mut Vec<(SystemTime, PathBuf)>) {
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
+fn collect(root: &Path, depth: usize, budget: &mut usize, files: &mut Vec<(SystemTime, PathBuf)>, pred: fn(&Path) -> bool) {
+    let Ok(entries) = fs::read_dir(root) else { return };
     for entry in entries {
         if *budget == 0 {
             break;
         }
         *budget -= 1;
         let Ok(entry) = entry else { continue };
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
+        let Ok(kind) = entry.file_type() else { continue };
         // Never follow symlinks into unrelated trees.
         if kind.is_dir() && depth > 0 {
-            collect(&entry.path(), depth - 1, budget, files);
+            collect(&entry.path(), depth - 1, budget, files, pred);
         } else if kind.is_file() {
             let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "jsonl") {
-                if let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) {
+            if pred(&path) {
+                if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
                     files.push((modified, path));
                 }
             }
@@ -404,74 +333,36 @@ fn collect(root: &Path, depth: usize, budget: &mut usize, files: &mut Vec<(Syste
     }
 }
 
-fn collect_grok(
-    root: &Path,
-    depth: usize,
-    budget: &mut usize,
-    files: &mut Vec<(SystemTime, PathBuf)>,
-) {
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries {
-        if *budget == 0 {
-            break;
-        }
-        *budget -= 1;
-        let Ok(entry) = entry else { continue };
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() && depth > 0 {
-            collect_grok(&entry.path(), depth - 1, budget, files);
-        } else if kind.is_file() && entry.file_name() == "events.jsonl" {
-            if let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) {
-                files.push((modified, entry.path()));
-            }
-        }
-    }
-}
-
-fn classify_antigravity(
-    newest: Option<DateTime<Utc>>,
-    now: DateTime<Utc>,
-) -> (ActivityState, Option<DateTime<Utc>>) {
-    let Some(at) = newest else {
-        return (ActivityState::Unknown, None);
-    };
+fn classify_antigravity(newest: Option<DateTime<Utc>>, now: DateTime<Utc>) -> (ActivityState, Option<DateTime<Utc>>) {
+    let Some(at) = newest else { return (ActivityState::Unknown, None) };
     let age = now.signed_duration_since(at).num_seconds();
-    let state = if (0..=ANTIGRAVITY_RUNNING_SECONDS).contains(&age) {
-        ActivityState::Running
-    } else if age > ANTIGRAVITY_RUNNING_SECONDS && age <= ANTIGRAVITY_RECENT_SECONDS {
-        ActivityState::Recent
-    } else if age > ANTIGRAVITY_RECENT_SECONDS && age <= IDLE_EVIDENCE_SECONDS {
-        ActivityState::Idle
-    } else {
-        ActivityState::Unknown
+    let state = match age {
+        0..=AGY_RUNNING_SECONDS => ActivityState::Running,
+        a if a > AGY_RUNNING_SECONDS && a <= AGY_RECENT_SECONDS => ActivityState::Recent,
+        a if a > AGY_RECENT_SECONDS && a <= IDLE_EVIDENCE_SECONDS => ActivityState::Idle,
+        _ => ActivityState::Unknown,
     };
     (state, Some(at))
 }
 
 #[cfg(test)]
-fn antigravity_state_in(
-    gemini_dir: &Path,
-    now: DateTime<Utc>,
-) -> (ActivityState, Option<DateTime<Utc>>) {
-    let mut cache = AgyCache::default();
-    cache.sample(gemini_dir, now)
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Duration;
 
     fn now() -> DateTime<Utc> {
         "2026-10-02T00:00:10Z".parse().unwrap()
     }
 
+    fn blank_monitor(disabled: bool) -> ActivityMonitor {
+        ActivityMonitor {
+            codex_root: None, codex_db: None, codex_db_cache: CodexDbCache::default(),
+            claude_root: None, grok_root: None, agy_root: None, agy_cache: AgyCache::default(),
+            files: HashMap::new(), last_discovery: None, disabled,
+        }
+    }
+
     #[test]
-    fn cached_file_expires_without_another_write_and_unreadable_becomes_unknown() {
+    fn cached_file_expires_and_unreadable_becomes_unknown() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session.jsonl");
         fs::write(&path, b"{\"timestamp\":\"2026-10-02T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n").unwrap();
@@ -479,11 +370,8 @@ mod tests {
         tracked.refresh(&path, ProviderId::Codex);
         assert_eq!(tracked.evidence.state(now()), ActivityState::Running);
         tracked.refresh(&path, ProviderId::Codex);
-        assert_eq!(
-            tracked.evidence.state(now() + Duration::minutes(5)),
-            ActivityState::Unknown
-        );
-        fs::remove_file(path.clone()).unwrap();
+        assert_eq!(tracked.evidence.state(now() + Duration::minutes(5)), ActivityState::Unknown);
+        fs::remove_file(&path).unwrap();
         tracked.refresh(&path, ProviderId::Codex);
         assert_eq!(tracked.evidence.state(now()), ActivityState::Unknown);
     }
@@ -494,87 +382,38 @@ mod tests {
         fs::write(dir.path().join("session.jsonl"), b"sensitive content").unwrap();
         let mut monitor = ActivityMonitor {
             codex_root: Some(dir.path().into()),
-            codex_db: None,
-            codex_db_cache: CodexDbCache::default(),
             claude_root: Some(dir.path().into()),
             grok_root: Some(dir.path().into()),
-            agy_root: None,
-            agy_cache: AgyCache::default(),
-            files: HashMap::new(),
-            last_discovery: None,
-            disabled: true,
+            ..blank_monitor(true)
         };
-        assert!(monitor
-            .sample(now())
-            .iter()
-            .all(|item| item.state == ActivityState::Unknown));
+        assert!(monitor.sample(now()).iter().all(|i| i.state == ActivityState::Unknown));
         assert!(monitor.last_discovery.is_none());
     }
 
     #[test]
     fn codex_db_turns_detect_running_activity() {
         let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("thread_history_1.sqlite");
-        let conn = rusqlite::Connection::open(&db_path).unwrap();
-        conn.execute(
-            "CREATE TABLE thread_turns (thread_id TEXT, turn_id TEXT, status TEXT, started_at INTEGER, completed_at INTEGER)",
-            [],
-        )
-        .unwrap();
+        let db = dir.path().join("thread_history_1.sqlite");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute("CREATE TABLE thread_turns (thread_id TEXT, turn_id TEXT, status TEXT, started_at INTEGER, completed_at INTEGER)", []).unwrap();
         let t_now = Utc::now();
-        conn.execute(
-            "INSERT INTO thread_turns (thread_id, turn_id, status, started_at) VALUES ('t1', 'turn1', 'inProgress', ?1)",
-            [t_now.timestamp()],
-        )
-        .unwrap();
-
-        let mut monitor = ActivityMonitor {
-            codex_root: None,
-            codex_db: Some(db_path),
-            codex_db_cache: CodexDbCache::default(),
-            claude_root: None,
-            grok_root: None,
-            agy_root: None,
-            agy_cache: AgyCache::default(),
-            files: HashMap::new(),
-            last_discovery: None,
-            disabled: false,
-        };
-
-        let activities = monitor.sample(t_now);
-        let codex_act = activities
-            .into_iter()
-            .find(|a| a.provider_id == ProviderId::Codex)
-            .unwrap();
-        assert_eq!(codex_act.state, ActivityState::Running);
+        conn.execute("INSERT INTO thread_turns (thread_id, turn_id, status, started_at) VALUES ('t1', 'turn1', 'inProgress', ?1)", [t_now.timestamp()]).unwrap();
+        let mut monitor = ActivityMonitor { codex_db: Some(db), ..blank_monitor(false) };
+        let codex = monitor.sample(t_now).into_iter().find(|a| a.provider_id == ProviderId::Codex).unwrap();
+        assert_eq!(codex.state, ActivityState::Running);
     }
 
     #[test]
     fn antigravity_activity_detects_running_recent_and_idle() {
         let dir = tempfile::tempdir().unwrap();
-        let logs_dir = dir
-            .path()
-            .join("antigravity-cli")
-            .join("brain")
-            .join("conv-1")
-            .join(".system_generated")
-            .join("logs");
-        fs::create_dir_all(&logs_dir).unwrap();
-        let transcript = logs_dir.join("transcript.jsonl");
-        fs::write(&transcript, b"{\"type\":\"done\"}\n").unwrap();
-
-        // Fresh write is running
-        let t_now = Utc::now();
-        let (state, at) = antigravity_state_in(dir.path(), t_now);
-        assert_eq!(state, ActivityState::Running);
+        let logs = dir.path().join("antigravity-cli/brain/conv-1/.system_generated/logs");
+        fs::create_dir_all(&logs).unwrap();
+        fs::write(logs.join("transcript.jsonl"), b"{\"type\":\"done\"}\n").unwrap();
+        let t = Utc::now();
+        let (s, at) = AgyCache::default().sample(dir.path(), t);
+        assert_eq!(s, ActivityState::Running);
         assert!(at.is_some());
-
-        // Evaluated 60s in the future is recent
-        let (state_recent, _) = antigravity_state_in(dir.path(), t_now + Duration::seconds(60));
-        assert_eq!(state_recent, ActivityState::Recent);
-
-        // Evaluated 300s in the future is idle
-        let (state_idle, _) = antigravity_state_in(dir.path(), t_now + Duration::seconds(300));
-        assert_eq!(state_idle, ActivityState::Idle);
+        assert_eq!(AgyCache::default().sample(dir.path(), t + Duration::seconds(60)).0, ActivityState::Recent);
+        assert_eq!(AgyCache::default().sample(dir.path(), t + Duration::seconds(300)).0, ActivityState::Idle);
     }
 }

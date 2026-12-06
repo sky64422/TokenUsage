@@ -1,24 +1,9 @@
-/* The HWND stays rectangular and transparent; only these two surfaces paint. */
-:root {
-  --notch-motion: 160ms;
-}
-.notch-shell,
-.notch {
-  --notch-rim-scale: max(0.55, calc(1 + (var(--notch-scale, 1) - 1) * 5));
-}
-.notch-shell {
-  position: relative;
-  width: 100%;
-  height: 100%;
-}
-.notch {
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-  position: absolute;
-  color: var(--foreground);
-  contain: layout style;
-}
+/* Transparent HWND; only notch and inward detail surfaces paint. */
+:root { --notch-motion: 160ms; }
+.notch-shell, .notch { --notch-rim-scale: max(0.55, calc(1 + (var(--notch-scale, 1) - 1) * 5)); }
+.notch-shell { position: relative; width: 100%; height: 100%; }
+.notch { cursor: grab; touch-action: none; user-select: none; position: absolute; color: var(--foreground); contain: layout style; }
+
 .notch[data-edge="right"] {
   --rest-clip: inset(calc(50% - var(--rest-length) / 2) 0 calc(50% - var(--rest-length) / 2) calc(100% - var(--rest-depth)) round 6px 0 0 6px);
   --cells-shift: translateX(2px);
@@ -39,24 +24,21 @@
   --cells-shift: translateY(2px);
   --edge-origin: center bottom;
 }
+
 .notch-surface {
   position: absolute;
   inset: 0;
   clip-path: inset(0 round 0);
   transform-origin: var(--edge-origin, right center);
-  /* Liquid spring expansion when unfolding; damped tension snap on fold */
-  transition:
-    clip-path 640ms cubic-bezier(0.34, 1.25, 0.64, 1),
-    transform 640ms cubic-bezier(0.34, 1.25, 0.64, 1);
+  transition: clip-path 640ms cubic-bezier(0.34, 1.25, 0.64, 1), transform 640ms cubic-bezier(0.34, 1.25, 0.64, 1);
   will-change: clip-path, transform;
 }
 .notch.is-folded .notch-surface {
   clip-path: var(--rest-clip);
   transform: scale(0.97);
-  transition:
-    clip-path 460ms cubic-bezier(0.38, 0, 0.22, 1),
-    transform 460ms cubic-bezier(0.38, 0, 0.22, 1);
+  transition: clip-path 460ms cubic-bezier(0.38, 0, 0.22, 1), transform 460ms cubic-bezier(0.38, 0, 0.22, 1);
 }
+
 .notch-rest {
   z-index: 1;
   position: absolute;
@@ -65,97 +47,65 @@
   opacity: 0;
   pointer-events: none;
   transform-origin: var(--edge-origin, center);
-  transition:
-    opacity 360ms ease,
-    transform 400ms cubic-bezier(0.34, 1.3, 0.64, 1),
-    border-color 240ms ease,
-    box-shadow 240ms ease;
+  transition: opacity 360ms ease, transform 400ms cubic-bezier(0.34, 1.3, 0.64, 1), border-color 240ms ease, box-shadow 240ms ease;
 }
-.notch[data-edge="right"] .notch-rest,
-.notch[data-edge="left"] .notch-rest {
-  top: calc(50% - var(--rest-length) / 2);
-  height: var(--rest-length);
-  width: var(--rest-depth);
-}
+.notch:is([data-edge="right"], [data-edge="left"]) .notch-rest { top: calc(50% - var(--rest-length) / 2); height: var(--rest-length); width: var(--rest-depth); }
 .notch[data-edge="right"] .notch-rest { right: 0; border-right: 0; border-radius: 6px 0 0 6px; }
 .notch[data-edge="left"] .notch-rest { left: 0; border-left: 0; border-radius: 0 6px 6px 0; }
-.notch[data-edge="top"] .notch-rest,
-.notch[data-edge="bottom"] .notch-rest {
-  left: calc(50% - var(--rest-length) / 2);
-  width: var(--rest-length);
-  height: var(--rest-depth);
-}
+.notch:is([data-edge="top"], [data-edge="bottom"]) .notch-rest { left: calc(50% - var(--rest-length) / 2); width: var(--rest-length); height: var(--rest-depth); }
 .notch[data-edge="top"] .notch-rest { top: 0; border-top: 0; border-radius: 0 0 6px 6px; }
 .notch[data-edge="bottom"] .notch-rest { bottom: 0; border-bottom: 0; border-radius: 6px 6px 0 0; }
 .notch.is-folded .notch-rest { opacity: 1; }
-.notch.is-folded:hover .notch-rest {
-  border-color: rgba(255, 255, 255, 0.45);
-  box-shadow: 0 0 10px rgba(255, 255, 255, 0.18);
-  transform: scale(1.04);
-}
+.notch.is-folded:hover .notch-rest { border-color: rgba(255, 255, 255, 0.45); box-shadow: 0 0 10px rgba(255, 255, 255, 0.18); transform: scale(1.04); }
+
 .notch-cells {
+  position: absolute;
+  top: var(--notch-inset);
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
   transform: var(--cells-shift, none) scale(1);
   transform-origin: var(--edge-origin, center);
-  transition:
-    opacity 440ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 580ms cubic-bezier(0.34, 1.32, 0.64, 1);
+  transition: opacity 440ms cubic-bezier(0.16, 1, 0.3, 1), transform 580ms cubic-bezier(0.34, 1.32, 0.64, 1);
 }
 .notch.is-folded .notch-cells {
   opacity: 0;
   transform: var(--cells-shift, none) scale(0.9);
   pointer-events: none;
-  transition:
-    opacity 260ms ease-out,
-    transform 340ms cubic-bezier(0.38, 0, 0.22, 1);
+  transition: opacity 260ms ease-out, transform 340ms cubic-bezier(0.38, 0, 0.22, 1);
 }
-/* Center model icon steady luminous glow when running (no pulse, clean & distinct) */
+
+/* Activity orbit & icon glow */
 .activity-orbit {
   display: none;
   position: absolute;
   inset: calc(6px * var(--notch-scale, 1));
-  box-sizing: border-box;
   border: calc(1.5px * var(--notch-scale, 1)) solid transparent;
   border-top-color: rgba(255, 255, 255, 0.92);
   border-radius: 50%;
   pointer-events: none;
   z-index: 2;
 }
-.notch-cell[data-activity="running"] .activity-orbit {
-  display: block;
-  animation: activity-turn 1.4s linear infinite;
-}
+.notch-cell[data-activity="running"] .activity-orbit { display: block; animation: activity-turn 1.4s linear infinite; }
 .notch.is-folded .activity-orbit { animation-play-state: paused; }
 @keyframes activity-turn { to { transform: rotate(360deg); } }
-
-/* Appearance toggle overrides */
-.notch.hide-orbit .activity-orbit {
-  display: none !important;
-}
-
+.notch.hide-orbit .activity-orbit { display: none !important; }
 .notch-cell[data-activity="running"] .ring-wrap img {
   opacity: 1;
   filter: brightness(0) invert(1) drop-shadow(0 0 2px rgba(255, 255, 255, 0.95)) drop-shadow(0 0 5.5px rgba(255, 255, 255, 0.5));
   z-index: 1;
 }
-
-/* Appearance toggle overrides */
 .notch.hide-icon-glow .notch-cell[data-activity="running"] .ring-wrap img {
   filter: brightness(0) invert(1) !important;
   opacity: max(0.65, var(--fg-opacity)) !important;
 }
 
 .startup-error { padding: 16px; color: var(--foreground); background: #111; border-radius: 16px; }
-.notch-shape {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  fill: rgba(0, 0, 0, var(--panel-opacity));
-  pointer-events: none;
-}
-/* Lucian UX/UI 001 + 052 (MIT, Seokwoooo). */
-.notch-glass-rim, .notch-finish { display: none; }
-/* Liquid samples the desktop. */
+.notch-shape { position: absolute; inset: 0; width: 100%; height: 100%; fill: rgba(0, 0, 0, var(--panel-opacity)); pointer-events: none; }
+.notch-glass-rim, .notch-finish, .notch-liquid-volume, .notch-liquid-edge { display: none; }
+
+/* Liquid & Glass shared capture surfaces */
 .liquid-filter-defs { position: absolute; width: 0; height: 0; pointer-events: none; }
 .liquid-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; isolation: isolate; }
 .liquid-layer canvas { display: block; width: 100%; height: 100%; }
@@ -166,47 +116,34 @@
   background: linear-gradient(145deg, rgba(255, 255, 255, .16), rgba(232, 245, 255, .025) 42%, rgba(255, 255, 255, .055));
 }
 .notch .liquid-layer { clip-path: url(#notch-finish-clip); }
+.notch-detail > .liquid-layer { border-radius: inherit; z-index: -1; }
+.notch-shell:is([data-theme="liquid"], [data-theme="glass"])[data-liquid-status="ready"] .notch-shape { fill: none; z-index: 1; }
+.notch-shell:is([data-theme="liquid"], [data-theme="glass"]) .notch-cells { z-index: 2; }
+.notch-shell:is([data-theme="liquid"], [data-theme="glass"]) .detail-body { background: transparent; box-shadow: none; }
+
+/* Liquid theme */
 .notch-shell[data-theme="liquid"] {
   --foreground: rgba(255, 255, 255, max(.96, var(--fg-opacity)));
   --muted-foreground: rgba(255, 255, 255, .82);
   --subtle-foreground: rgba(255, 255, 255, .72);
 }
-.notch-shell[data-theme="liquid"] .notch-shape {
-  fill: rgba(29, 39, 52, max(.55, calc(var(--panel-opacity) * .8)));
-}
-.notch-shell[data-theme="liquid"][data-liquid-status="ready"] .notch-shape { fill: none; z-index: 1; }
-.notch-liquid-volume { display: none; }
+.notch-shell[data-theme="liquid"] .notch-shape { fill: rgba(29, 39, 52, max(.55, calc(var(--panel-opacity) * .8))); }
 .notch-shell[data-theme="liquid"] .notch-liquid-volume {
-  display: inline;
-  fill: none;
-  stroke: url(#notch-liquid-rim);
-  stroke-width: calc(12px * var(--notch-rim-scale, 1));
-  opacity: .32;
-  filter: blur(2px);
-  clip-path: url(#notch-finish-clip);
-  vector-effect: non-scaling-stroke;
+  display: inline; fill: none; stroke: url(#notch-liquid-rim);
+  stroke-width: calc(12px * var(--notch-rim-scale, 1)); opacity: .32; filter: blur(2px);
+  clip-path: url(#notch-finish-clip); vector-effect: non-scaling-stroke;
 }
 .notch-shell[data-theme="liquid"] .notch-glass-rim {
-  display: inline;
-  fill: none;
-  stroke: url(#notch-liquid-rim);
-  stroke-width: calc(4.4px * var(--notch-rim-scale, 1));
-  opacity: .9;
-  clip-path: url(#notch-finish-clip);
-  vector-effect: non-scaling-stroke;
+  display: inline; fill: none; stroke: url(#notch-liquid-rim);
+  stroke-width: calc(4.4px * var(--notch-rim-scale, 1)); opacity: .9;
+  clip-path: url(#notch-finish-clip); vector-effect: non-scaling-stroke;
 }
-.notch-liquid-edge { display: none; }
 .notch-shell[data-theme="liquid"] .notch-liquid-edge {
-  display: inline;
-  fill: none;
-  stroke: rgba(246, 251, 255, .62);
-  stroke-width: calc(0.7px * var(--notch-rim-scale, 1));
-  vector-effect: non-scaling-stroke;
+  display: inline; fill: none; stroke: rgba(246, 251, 255, .62);
+  stroke-width: calc(0.7px * var(--notch-rim-scale, 1)); vector-effect: non-scaling-stroke;
 }
-.notch-shell[data-theme="liquid"] .notch-cells { z-index: 2; }
 .notch-shell[data-theme="liquid"] .notch-rest {
   background: linear-gradient(145deg, rgba(186, 215, 236, .38), rgba(51, 72, 91, .8));
-  border-width: calc(1px * var(--notch-rim-scale, 1));
   border-color: rgba(225, 241, 255, .45);
 }
 .notch-shell[data-theme="liquid"] .notch-detail {
@@ -222,10 +159,7 @@
     inset -4px -1px 9px -3px rgba(232, 147, 201, .26),
     inset 0 0 10px rgba(255, 255, 255, .08);
 }
-/* One translucent wash over the native backdrop, rather than stacked dark fills. */
-.notch-shell[data-theme="liquid"][data-liquid-status="ready"] .notch-detail {
-  background: transparent;
-}
+.notch-shell[data-theme="liquid"][data-liquid-status="ready"] .notch-detail { background: transparent; }
 .notch-shell[data-theme="liquid"] .notch-detail::after {
   content: "";
   position: absolute;
@@ -234,32 +168,18 @@
   border-radius: inherit;
   pointer-events: none;
   background: linear-gradient(135deg, rgba(255, 255, 255, .82), rgba(116, 232, 239, .52) 18%,
-    rgba(132, 179, 250, .38) 26%,
-    rgba(15, 33, 49, .25) 36%, rgba(255, 255, 255, .06) 52%,
+    rgba(132, 179, 250, .38) 26%, rgba(15, 33, 49, .25) 36%, rgba(255, 255, 255, .06) 52%,
     rgba(237, 163, 210, .46) 70%, rgba(245, 251, 255, .58) 78%, rgba(255, 255, 255, .30));
   mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   mask-composite: exclude;
 }
-.notch-detail > .liquid-layer { border-radius: inherit; z-index: -1; }
 .notch-detail > .liquid-layer::after {
   background: radial-gradient(ellipse at 5% 0%, rgba(255, 255, 255, .13), transparent 58%),
     linear-gradient(160deg, rgba(237, 248, 255, .045), transparent 40%, rgba(255, 255, 255, .025));
 }
-.notch-shell[data-theme="liquid"] .detail-body {
-  background: transparent;
-  box-shadow: none;
-}
-.notch-shell[data-theme="liquid"] .detail-body,
-.notch-shell[data-theme="liquid"] .ring-pct {
-  text-shadow: 0 1px 3px rgba(9, 22, 34, .20);
-}
-/* Contrast belongs to the foreground, leaving the clear surface transparent. */
-.notch-shell[data-theme="liquid"] .ring-wrap {
-  filter: drop-shadow(0 1px 2px rgba(9, 22, 34, .25));
-}
-.notch-shell[data-theme="liquid"] .provider-detail-mark {
-  filter: brightness(0) invert(1) drop-shadow(0 1px 2px rgba(9, 22, 34, .20));
-}
+.notch-shell[data-theme="liquid"] :is(.detail-body, .ring-pct) { text-shadow: 0 1px 3px rgba(9, 22, 34, .20); }
+.notch-shell[data-theme="liquid"] .ring-wrap { filter: drop-shadow(0 1px 2px rgba(9, 22, 34, .25)); }
+.notch-shell[data-theme="liquid"] .provider-detail-mark { filter: brightness(0) invert(1) drop-shadow(0 1px 2px rgba(9, 22, 34, .20)); }
 .notch-shell[data-theme="liquid"] [data-contrast="light"] {
   --foreground: #172a36;
   --card-foreground: var(--foreground);
@@ -275,46 +195,62 @@
   --border-soft: rgba(24, 44, 58, .12);
   color: var(--foreground);
 }
-.notch-shell[data-theme="liquid"] [data-contrast="light"] :is(.detail-body, .ring-pct) {
-  text-shadow: none;
-}
-.notch-shell[data-theme="liquid"] [data-contrast="light"] :is(.ring-wrap, .provider-detail-mark) {
-  filter: none;
-}
-.notch-shell[data-theme="liquid"] [data-contrast="light"] :is(.ring-wrap img, .provider-detail-mark) {
-  filter: brightness(0) opacity(.8) !important;
-}
-.notch-shell[data-theme="liquid"] [data-contrast="light"] .ring-track {
-  stroke: rgba(24, 44, 58, .20);
-}
-.notch-shell[data-theme="liquid"] [data-contrast="light"] .track {
-  background: rgba(24, 44, 58, .12);
-}
-.notch-shell[data-theme="liquid"] [data-contrast="light"] .quota-service-name {
-  color: var(--foreground);
-}
-.notch-shell[data-theme="liquid"] [data-contrast="light"] .settings-tab-btn.is-active,
-.notch-shell[data-theme="liquid"] [data-contrast="light"] .settings-tab-btn.is-active .tab-icon {
-  color: var(--foreground);
-}
-.notch-shell[data-theme="liquid"] [data-contrast="light"] .settings {
-  --muted-foreground: #40545f;
-}
+.notch-shell[data-theme="liquid"] [data-contrast="light"] :is(.detail-body, .ring-pct) { text-shadow: none; }
+.notch-shell[data-theme="liquid"] [data-contrast="light"] :is(.ring-wrap, .provider-detail-mark) { filter: none; }
+.notch-shell[data-theme="liquid"] [data-contrast="light"] :is(.ring-wrap img, .provider-detail-mark) { filter: brightness(0) opacity(.8) !important; }
+.notch-shell[data-theme="liquid"] [data-contrast="light"] .ring-track { stroke: rgba(24, 44, 58, .20); }
+.notch-shell[data-theme="liquid"] [data-contrast="light"] .track { background: rgba(24, 44, 58, .12); }
+.notch-shell[data-theme="liquid"] [data-contrast="light"] .settings { --muted-foreground: #40545f; }
 .notch-shell[data-theme="liquid"] [data-contrast="light"] :is(
+  .quota-service-name, .settings-tab-btn.is-active, .settings-tab-btn.is-active .tab-icon,
   .settings-title, .settings-group-title, .settings-close-btn,
   .settings-tab-btn:not(.is-active), .opacity-card .opacity-value,
-  .provider-card-btn, .provider-card-name, .settings-row-btn#btn-diag
-) {
-  color: var(--foreground);
+  .provider-card-btn, .provider-card-name, .settings-pill-action#btn-diag
+) { color: var(--foreground); }
+
+/* Glass theme */
+.notch-shell[data-theme="glass"] .liquid-layer::after {
+  background: linear-gradient(150deg, rgba(255, 255, 255, .055), transparent 42%, rgba(0, 0, 0, .045)),
+    rgba(12, 12, 14, max(var(--liquid-wash, .46), calc(var(--panel-opacity) * .45)));
 }
-.notch-cells {
+.notch-shell[data-theme="glass"] .notch-shape { fill: rgba(20, 20, 23, max(.66, var(--panel-opacity))); }
+.notch-shell[data-theme="glass"] .notch-glass-rim {
+  display: inline; fill: none; stroke: url(#notch-glass-rim); opacity: .85;
+  stroke-width: calc(3px * var(--notch-rim-scale, 1));
+  clip-path: url(#notch-finish-clip); vector-effect: non-scaling-stroke;
+}
+.notch-shell[data-theme="glass"] .notch-liquid-edge {
+  display: inline; fill: none; stroke: rgba(235, 244, 252, .45);
+  stroke-width: calc(.7px * var(--notch-rim-scale, 1)); vector-effect: non-scaling-stroke;
+}
+.notch-shell[data-theme="glass"] .notch-rest {
+  background: linear-gradient(145deg, rgba(255, 255, 255, .2), rgba(20, 20, 23, .7));
+  border-width: calc(.5px * var(--notch-rim-scale, 1));
+  border-color: rgba(255, 255, 255, .25);
+}
+.notch-shell[data-theme="glass"] .ring-pct { text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
+.notch-shell[data-theme="glass"] .notch-detail {
+  isolation: isolate;
+  background: rgba(20, 20, 23, max(.66, var(--panel-opacity)));
+  border-width: calc(.5px * var(--notch-scale, 1));
+  border-color: rgba(255, 255, 255, .22);
+  box-shadow: 0 12px 30px -8px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .09);
+}
+.notch-shell[data-theme="glass"] .notch-detail::after {
+  content: "";
   position: absolute;
-  top: var(--notch-inset);
-  left: 0;
-  right: 0;
-  display: flex;
-  flex-direction: column;
+  inset: 0;
+  padding: calc(.5px * var(--notch-rim-scale, 1));
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(145deg, rgba(255, 255, 255, .43), rgba(255, 255, 255, .04) 34%, rgba(255, 255, 255, .08) 67%, rgba(255, 255, 255, .26));
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
 }
+.notch-shell[data-theme="glass"] .detail-body { text-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
+.notch-shell[data-theme="glass"] :is(.notch-finish, .notch-detail::before) { display: none; }
+
+/* Provider rings */
 .notch-cell {
   --ring-label-gap: 3px;
   position: relative;
@@ -332,37 +268,12 @@
   gap: var(--ring-label-gap);
   cursor: pointer;
 }
-.notch-cell[hidden],
-[hidden] {
-  display: none !important;
-}
-.ring-wrap {
-  position: relative;
-  flex: none;
-  width: calc(40px * var(--notch-scale, 1));
-  height: calc(40px * var(--notch-scale, 1));
-  transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-.notch-cell:active .ring-wrap {
-  /* Bencho philosophy: Sinks, it does not lift (tactile press depth) */
-  transform: scale(0.93) translateY(0.5px);
-  transition: transform 0.08s ease-out;
-}
-.ring-wrap svg {
-  --ring-stroke-width: 3.5;
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-.ring-track,
-.ring-fill {
-  fill: none;
-  stroke-width: var(--ring-stroke-width);
-}
-.ring-track {
-  stroke: rgba(255, 255, 255, 0.17);
-}
+[hidden] { display: none !important; }
+.ring-wrap { position: relative; flex: none; width: calc(40px * var(--notch-scale, 1)); height: calc(40px * var(--notch-scale, 1)); transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.notch-cell:active .ring-wrap { transform: scale(0.93) translateY(0.5px); transition: transform 0.08s ease-out; }
+.ring-wrap svg { --ring-stroke-width: 3.5; display: block; width: 100%; height: 100%; overflow: visible; }
+.ring-track, .ring-fill { fill: none; stroke-width: var(--ring-stroke-width); }
+.ring-track { stroke: rgba(255, 255, 255, 0.17); }
 .ring-fill {
   stroke: currentColor;
   stroke-linecap: round;
@@ -370,7 +281,6 @@
   transform: rotate(-90deg);
   transform-origin: center;
   stroke-dasharray: 0 100;
-  /* Bencho physics: Delicate spring mass tension (Quiet Luxury ease) */
   transition: stroke-dasharray 0.8s cubic-bezier(0.34, 1.25, 0.64, 1);
 }
 .ring-wrap img {
@@ -384,60 +294,24 @@
   filter: brightness(0) invert(1);
   opacity: max(0.65, var(--fg-opacity));
   z-index: 1;
-  transition:
-    opacity 0.3s ease,
-    filter 0.3s ease,
-    transform 0.3s ease;
+  transition: opacity 0.3s ease, filter 0.3s ease, transform 0.3s ease;
 }
-.ring-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1px;
-}
+.ring-meta { display: flex; flex-direction: column; align-items: center; gap: 1px; }
 .ring-pct {
-  --ring-pct-font-min: 11.5px;
-  --ring-pct-font-base: 12.5px;
-  font-size: max(var(--ring-pct-font-min), calc(var(--ring-pct-font-base) * var(--notch-scale, 1)));
+  font-size: max(11.5px, calc(12.5px * var(--notch-scale, 1)));
   font-weight: 600;
   line-height: max(14px, calc(16px * var(--notch-scale, 1)));
   font-variant-numeric: tabular-nums;
   transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s ease;
 }
-.notch-cell:active .ring-pct {
-  transform: scale(0.95);
-  opacity: 0.85;
-  transition: transform 0.08s ease-out;
-}
-.level-ok {
-  color: var(--ok);
-}
-.level-caution {
-  color: var(--caution);
-}
-.level-warn {
-  color: var(--warn);
-}
-.level-critical,
-.level-over {
-  color: var(--critical);
-}
-.level-idle,
-.level-na {
-  color: var(--foreground);
-}
-.ring-status {
-  position: absolute;
-  right: -2px;
-  top: -2px;
-  color: var(--warn);
-  font-size: 10px;
-}
-.notch-cell:hover .ring-track,
-.notch-cell[data-detail-open="true"] .ring-track,
-.notch-cell[aria-pressed="true"] .ring-track {
-  stroke: rgba(255, 255, 255, 0.35);
-}
+.notch-cell:active .ring-pct { transform: scale(0.95); opacity: 0.85; transition: transform 0.08s ease-out; }
+.level-ok { color: var(--ok); }
+.level-caution { color: var(--caution); }
+.level-warn { color: var(--warn); }
+.level-critical, .level-over { color: var(--critical); }
+.level-idle, .level-na { color: var(--foreground); }
+.ring-status { position: absolute; right: -2px; top: -2px; color: var(--warn); font-size: 10px; }
+.notch-cell:is(:hover, [data-detail-open="true"], [aria-pressed="true"]) .ring-track { stroke: rgba(255, 255, 255, 0.35); }
 .notch-cell[data-detail-open="true"]::before {
   content: "";
   position: absolute;
@@ -447,67 +321,37 @@
   border: calc(1px * var(--notch-scale, 1)) solid rgba(255, 255, 255, 0.12);
   pointer-events: none;
 }
-.notch-cell[data-detail-open="true"][aria-pressed="true"]::before {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.32);
+.notch-cell[data-detail-open="true"][aria-pressed="true"]::before { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.32); }
+.notch-cell:focus-visible { outline-offset: -5px; border-radius: 12px; }
+
+.notch:is([data-edge="top"], [data-edge="bottom"]) .notch-cells { left: var(--notch-inset); top: 0; right: auto; flex-direction: row; }
+.notch:is([data-edge="top"], [data-edge="bottom"]) .notch-cell {
+  width: var(--notch-cell);
+  height: var(--notch-depth);
+  flex-direction: row;
+  gap: 8px;
+  padding: 0 4px;
 }
-.quota-service-name {
-  display: flex;
-  align-items: center;
-  gap: calc(6px * var(--notch-scale, 1));
-  font-size: 12px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.85);
-  padding-bottom: calc(6px * var(--notch-scale, 1));
-  border-bottom: calc(1px * var(--notch-scale, 1)) solid rgba(255, 255, 255, 0.1);
-}
-.notch-cell:focus-visible {
-  outline-offset: -5px;
-  border-radius: 12px;
-}
-.notch.is-dragging,
-.notch.is-dragging .notch-cell { cursor: grabbing; }
-.notch.is-dragging {
-  transition: filter 0.2s ease;
-}
-/* Bencho commitment: Surface tension armed at threshold distance before release */
+.notch:is([data-edge="top"], [data-edge="bottom"]) .ring-pct { line-height: 14px; }
+
+/* Drag & dock transitions */
+.notch.is-dragging, .notch.is-dragging .notch-cell { cursor: grabbing; }
+.notch.is-dragging { transition: filter 0.2s ease; }
 .notch.is-drag-armed:not(.is-dragging) .notch-surface {
   transform: scale(0.975);
   filter: drop-shadow(0 0 10px rgba(255, 255, 255, 0.3));
   transition: transform 120ms ease-out, filter 160ms ease-out;
 }
-.notch.is-drag-armed .notch-shape path {
-  stroke: rgba(255, 255, 255, 0.32);
-  stroke-width: calc(1px * var(--notch-rim-scale, 1));
-}
-/* Liquid floating droplet elevation while actively dragging */
+.notch.is-drag-armed .notch-shape path { stroke: rgba(255, 255, 255, 0.32); stroke-width: calc(1px * var(--notch-rim-scale, 1)); }
 .notch.is-dragging .notch-surface {
   transform: scale(1.025);
   filter: drop-shadow(0 6px 20px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 14px rgba(255, 255, 255, 0.25));
   transition: transform 180ms cubic-bezier(0.34, 1.4, 0.64, 1), filter 200ms ease;
 }
-.notch.is-dragging .notch-shape path {
-  stroke: rgba(255, 255, 255, 0.42);
-  stroke-width: calc(1.2px * var(--notch-rim-scale, 1));
-}
-
-/* Live desktop pixels must stay at screen scale while the HWND moves. Scaling
-   this parent also magnifies the captured background and bends aligned edges. */
-.notch-shell[data-theme="liquid"] .notch:is(.is-drag-armed, .is-dragging) .notch-surface {
-  transform: none;
-  animation: none;
-  transition: filter 200ms ease;
-}
-
-/* Liquid snap slosh when docking on edge release */
-.notch[data-edge="right"].is-snapped .notch-surface,
-.notch[data-edge="left"].is-snapped .notch-surface {
-  animation: liquid-snap-x 420ms cubic-bezier(0.34, 1.45, 0.64, 1);
-}
-.notch[data-edge="top"].is-snapped .notch-surface,
-.notch[data-edge="bottom"].is-snapped .notch-surface {
-  animation: liquid-snap-y 420ms cubic-bezier(0.34, 1.45, 0.64, 1);
-}
+.notch.is-dragging .notch-shape path { stroke: rgba(255, 255, 255, 0.42); stroke-width: calc(1.2px * var(--notch-rim-scale, 1)); }
+.notch-shell[data-theme="liquid"] .notch:is(.is-drag-armed, .is-dragging) .notch-surface { transform: none; animation: none; transition: filter 200ms ease; }
+.notch:is([data-edge="right"], [data-edge="left"]).is-snapped .notch-surface { animation: liquid-snap-x 420ms cubic-bezier(0.34, 1.45, 0.64, 1); }
+.notch:is([data-edge="top"], [data-edge="bottom"]).is-snapped .notch-surface { animation: liquid-snap-y 420ms cubic-bezier(0.34, 1.45, 0.64, 1); }
 @keyframes liquid-snap-x {
   0% { transform: scaleX(0.88) scaleY(1.06); }
   40% { transform: scaleX(1.04) scaleY(0.98); }
@@ -520,125 +364,89 @@
   75% { transform: scaleY(0.99) scaleX(1.01); }
   100% { transform: scale(1); }
 }
-.notch[data-edge="top"] .notch-cells,
-.notch[data-edge="bottom"] .notch-cells {
-  left: var(--notch-inset);
-  top: 0;
-  right: auto;
-  flex-direction: row;
-}
-.notch[data-edge="top"] .notch-cell,
-.notch[data-edge="bottom"] .notch-cell {
-  width: var(--notch-cell);
-  height: var(--notch-depth);
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 0 4px;
-}
-.notch[data-edge="top"] .ring-meta,
-.notch[data-edge="bottom"] .ring-meta {
-  align-items: center;
-}
-.notch[data-edge="top"] .ring-pct,
-.notch[data-edge="bottom"] .ring-pct {
-  line-height: 14px;
-}
+
+/* Inward detail sheet */
 .notch-detail {
   position: absolute;
   width: calc(260px * var(--notch-scale, 1));
-  box-sizing: border-box;
   border-radius: var(--detail-radius);
   background: rgba(8, 8, 10, max(0.88, var(--panel-opacity)));
   border: calc(1px * var(--notch-scale, 1)) solid rgba(255, 255, 255, 0.11);
-  box-shadow:
-    0 16px 40px -4px rgba(0, 0, 0, 0.75),
-    0 6px 16px rgba(0, 0, 0, 0.45),
-    0 0 0 1px rgba(255, 255, 255, 0.05);
+  box-shadow: 0 16px 40px -4px rgba(0, 0, 0, 0.75), 0 6px 16px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.05);
   padding: calc(16px * var(--notch-scale, 1));
   overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: none;
   transform-origin: right center;
   animation: liquid-detail-drop-right 280ms cubic-bezier(0.34, 1.32, 0.64, 1);
   will-change: transform, opacity;
   transition: background 180ms ease;
 }
-
-.detail-body {
-  /* Include trailing status/error margins in the height sent to native layout. */
-  display: flow-root;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.notch-detail.is-settings {
-  overflow: hidden;
-}
-
-.notch-detail.is-settings .detail-body,
-.notch-detail.is-settings .detail-settings,
-.notch-detail.is-settings .settings-root {
-  height: 100%;
-  min-height: 0;
-}
-.notch-detail h2 {
-  font-size: max(13px, calc(15px * var(--notch-scale, 1)));
-  margin: 0;
-  font-weight: 600;
-  color: var(--foreground);
-}
-.detail-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: calc(14px * var(--notch-scale, 1));
-}
-.detail-heading small {
-  color: var(--muted-foreground);
-  font-size: 10px;
-}
-.notch-detail .provider-card {
-  background: none;
-  border: 0;
-  padding: 0;
-  box-shadow: none;
-  gap: calc(var(--usage-row-gap, 8px) * var(--notch-scale, 1));
-}
-.notch-detail .usage-row {
-  margin-bottom: 0;
-}
-.notch-detail .usage-row:last-child {
-  margin-bottom: 0;
-}
-.notch-detail .usage-row.is-group-start {
-  margin-top: calc(6px * var(--notch-scale, 1));
-}
-.notch-detail .provider-name {
+.notch-detail::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.detail-body { display: flow-root; width: 100%; }
+.notch-detail.is-settings { overflow: hidden; }
+.notch-detail.is-settings :is(.detail-body, .detail-settings, .settings-root) { height: 100%; min-height: 0; }
+.notch-detail h2 { font-size: max(13px, calc(15px * var(--notch-scale, 1))); margin: 0; font-weight: 600; color: var(--foreground); }
+.quota-service-name {
   display: flex;
   align-items: center;
   gap: calc(6px * var(--notch-scale, 1));
-  font-size: max(13px, calc(15px * var(--notch-scale, 1)));
+  font-size: 12px;
   font-weight: 600;
-  line-height: 1.25;
+  color: rgba(255, 255, 255, 0.85);
+  padding-bottom: calc(6px * var(--notch-scale, 1));
+  border-bottom: calc(1px * var(--notch-scale, 1)) solid rgba(255, 255, 255, 0.1);
 }
+.notch-detail .provider-card { background: none; border: 0; padding: 0; box-shadow: none; gap: calc(var(--usage-row-gap, 8px) * var(--notch-scale, 1)); }
+.notch-detail .usage-row { margin-bottom: 0; }
+.notch-detail .usage-row.is-group-start { margin-top: calc(6px * var(--notch-scale, 1)); }
+.notch-detail .provider-name { display: flex; align-items: center; gap: calc(6px * var(--notch-scale, 1)); font-size: max(13px, calc(15px * var(--notch-scale, 1))); font-weight: 600; line-height: 1.25; }
 .provider-name > span { overflow: hidden; text-overflow: ellipsis; }
 .provider-detail-mark { flex: 0 0 auto; width: calc(14px * var(--notch-scale, 1)); height: calc(14px * var(--notch-scale, 1)); object-fit: contain; filter: brightness(0) invert(1); }
-.provider-entry[hidden], .token-details-root[hidden], .provider-list[hidden], .empty-state[hidden] { display: none; }
+.notch-detail .settings { position: static; display: flex; opacity: 1; visibility: visible; transform: none; padding: 0; background: none; border: 0; min-height: 0; }
+.notch-error { font-size: 11px; color: var(--critical); overflow-wrap: anywhere; }
+
+body:has(.notch[data-edge="left"]) .notch-detail { transform-origin: left center; animation-name: liquid-detail-drop-left; }
+body:has(.notch[data-edge="top"]) .notch-detail { transform-origin: center top; animation-name: liquid-detail-drop-top; }
+body:has(.notch[data-edge="bottom"]) .notch-detail { transform-origin: center bottom; animation-name: liquid-detail-drop-bottom; }
+@keyframes liquid-detail-drop-right {
+  0% { opacity: 0; transform: scaleX(0.82) translateX(14px); clip-path: inset(0 0 0 16% round 16px); }
+  65% { opacity: 1; transform: scaleX(1.015) translateX(-2px); clip-path: inset(0 round 16px); }
+  100% { opacity: 1; transform: scale(1) translateX(0); clip-path: inset(0 round 16px); }
+}
+@keyframes liquid-detail-drop-left {
+  0% { opacity: 0; transform: scaleX(0.82) translateX(-14px); clip-path: inset(0 16% 0 0 round 16px); }
+  65% { opacity: 1; transform: scaleX(1.015) translateX(2px); clip-path: inset(0 round 16px); }
+  100% { opacity: 1; transform: scale(1) translateX(0); clip-path: inset(0 round 16px); }
+}
+@keyframes liquid-detail-drop-top {
+  0% { opacity: 0; transform: scaleY(0.88) translateY(-14px); clip-path: inset(0 0 16% 0 round 16px); }
+  65% { opacity: 1; transform: scaleY(1.012) translateY(2px); clip-path: inset(0 round 16px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); clip-path: inset(0 round 16px); }
+}
+@keyframes liquid-detail-drop-bottom {
+  0% { opacity: 0; transform: scaleY(0.88) translateY(14px); clip-path: inset(16% 0 0 0 round 16px); }
+  65% { opacity: 1; transform: scaleY(1.012) translateY(-2px); clip-path: inset(0 round 16px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); clip-path: inset(0 round 16px); }
+}
+
+/* Recorded token details & model share tracks */
 .token-details { margin-top: calc(14px * var(--notch-scale, 1)); border-top: 1px solid var(--border); padding-top: calc(10px * var(--notch-scale, 1)); color: var(--foreground); font-size: max(11px, calc(12px * var(--notch-scale, 1))); }
 .token-details summary { display: flex; align-items: center; justify-content: center; cursor: pointer; list-style: none; font-weight: 600; padding: 2px 0 0; }
 .token-details summary::-webkit-details-marker { display: none; }
+.token-details summary:focus-visible { outline: none; }
+.token-details summary:focus-visible .token-chevron { border-color: var(--ring); opacity: 1; }
 .token-chevron { width: 7px; height: 7px; border-right: 1.5px solid var(--muted-foreground); border-bottom: 1.5px solid var(--muted-foreground); transform: rotate(45deg); transition: transform 160ms ease, border-color 160ms ease, opacity 160ms ease; opacity: .7; }
 .token-details summary:hover .token-chevron { opacity: 1; border-color: var(--foreground); }
 .token-details[open] > summary .token-chevron { transform: rotate(225deg); opacity: 1; }
 .token-content { padding-top: 6px; }
 .token-overview { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; table-layout: fixed; }
-.token-overview th, .token-overview td { padding: 5px 0; white-space: nowrap; text-align: right; font-weight: 500; line-height: max(14px, calc(15px * var(--notch-scale, 1))); }
+.token-overview :is(th, td) { padding: 5px 0; white-space: nowrap; text-align: right; font-weight: 500; line-height: max(14px, calc(15px * var(--notch-scale, 1))); }
 .token-overview th:first-child { text-align: left; width: 28%; font-weight: 600; color: var(--foreground); }
 .token-overview td { color: var(--muted-foreground); }
 .token-overview-separator { margin: 0 6px; opacity: 0.6; }
 .token-overview-cache { font-size: 11px; opacity: 0.9; }
-.token-trend { display: grid; grid-template-columns: 28% minmax(0, 1fr); align-items: center; column-gap: 8px; padding: 5px 0; margin: 0; line-height: max(14px, calc(15px * var(--notch-scale, 1))); }
+.token-trend { display: grid; grid-template-columns: 28% minmax(0, 1fr); align-items: center; column-gap: 8px; padding: 5px 0; line-height: max(14px, calc(15px * var(--notch-scale, 1))); }
 .token-trend-label { font-weight: 600; white-space: nowrap; color: var(--foreground); }
 .token-trend-chart { height: max(14px, calc(15px * var(--notch-scale, 1))); width: 82%; justify-self: end; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: end; gap: 1px; }
 .token-trend-day { height: 100%; position: relative; cursor: pointer; }
@@ -647,20 +455,25 @@
 .token-trend-day[data-state=zero]::after { opacity: .5; }
 .token-trend-day:hover::after { opacity: 1; filter: brightness(1.35) drop-shadow(0 0 2px var(--primary)); transform: scaleY(1.12); transform-origin: bottom; }
 .token-trend-day:not([data-state=value]):hover::after { background: var(--foreground); filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.45)); transform: none; }
-.token-trend-day::before { content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%) translateY(2px); padding: 3px 7px; border-radius: 4px; background: rgba(14, 14, 18, 0.94); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4); color: var(--foreground); font-size: 10px; line-height: 13px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; opacity: 0; visibility: hidden; z-index: 30; transition: opacity 120ms ease, transform 120ms cubic-bezier(0.16, 1, 0.3, 1), visibility 120ms; }
+.token-trend-day::before {
+  content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); left: 50%;
+  transform: translateX(-50%) translateY(2px); padding: 3px 7px; border-radius: 4px;
+  background: rgba(14, 14, 18, 0.94); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  color: var(--foreground); font-size: 10px; line-height: 13px; font-weight: 500; font-variant-numeric: tabular-nums;
+  white-space: nowrap; pointer-events: none; opacity: 0; visibility: hidden; z-index: 30;
+  transition: opacity 120ms ease, transform 120ms cubic-bezier(0.16, 1, 0.3, 1), visibility 120ms;
+}
 .token-trend-day:hover::before { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
 .token-trend-day:nth-child(-n+8)::before { left: 0; transform: translateY(2px); }
 .token-trend-day:nth-child(-n+8):hover::before { transform: translateY(0); }
 .token-trend-day:nth-last-child(-n+8)::before { left: auto; right: 0; transform: translateY(2px); }
 .token-trend-day:nth-last-child(-n+8):hover::before { transform: translateY(0); }
-.token-details summary:focus-visible { outline: none; }
-.token-details summary:focus-visible .token-chevron { border-color: var(--ring); opacity: 1; }
+
 .usage-row { --model-base-color: var(--ok); }
 .usage-row.level-caution { --model-base-color: var(--caution); }
 .usage-row.level-warn { --model-base-color: var(--warn); }
 .usage-row.level-critical, .usage-row.level-over { --model-base-color: var(--critical); }
-.track { border-radius: 1px; }
-.track-fill { border-radius: 1px; clip-path: inset(0 round 1px); }
 .track-fill:has(.track-models) { background: none; box-shadow: none; }
 .track-models { position: absolute; inset: 0; display: flex; gap: min(2px, calc(25% / var(--model-gaps, 1))); }
 .track-models > span { display: block; height: 100%; flex: 1 1 0; min-width: 0; border-radius: 1px; }
@@ -670,381 +483,56 @@
 .token-model-legend:focus-visible { outline: 1px solid var(--ring); outline-offset: 2px; border-radius: 3px; }
 .token-legend-item { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 .token-model-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
-.notch-detail .settings {
-  position: static;
-  display: flex;
-  opacity: 1;
-  visibility: visible;
-  transform: none;
-  padding: 0;
-  background: none;
-  border: 0;
-  min-height: 0;
-}
-.notch-detail .settings-end {
-  margin-top: 4px;
-}
-.notch-error {
-  font-size: 11px;
-  color: var(--critical);
-  overflow-wrap: anywhere;
-}
-.notch-detail {
-  scrollbar-width: none;
-}
-.notch-detail::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
-body:has(.notch[data-edge="left"]) .notch-detail {
-  transform-origin: left center;
-  animation-name: liquid-detail-drop-left;
-}
-body:has(.notch[data-edge="top"]) .notch-detail {
-  transform-origin: center top;
-  animation-name: liquid-detail-drop-top;
-}
-body:has(.notch[data-edge="bottom"]) .notch-detail {
-  transform-origin: center bottom;
-  animation-name: liquid-detail-drop-bottom;
-}
 
-@keyframes liquid-detail-drop-right {
-  0% {
-    opacity: 0;
-    transform: scaleX(0.82) translateX(14px);
-    clip-path: inset(0 0 0 16% round 16px);
-  }
-  65% {
-    opacity: 1;
-    transform: scaleX(1.015) translateX(-2px);
-    clip-path: inset(0 round 16px);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) translateX(0);
-    clip-path: inset(0 round 16px);
-  }
-}
-
-@keyframes liquid-detail-drop-left {
-  0% {
-    opacity: 0;
-    transform: scaleX(0.82) translateX(-14px);
-    clip-path: inset(0 16% 0 0 round 16px);
-  }
-  65% {
-    opacity: 1;
-    transform: scaleX(1.015) translateX(2px);
-    clip-path: inset(0 round 16px);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) translateX(0);
-    clip-path: inset(0 round 16px);
-  }
-}
-
-@keyframes liquid-detail-drop-top {
-  0% {
-    opacity: 0;
-    transform: scaleY(0.88) translateY(-14px);
-    clip-path: inset(0 0 16% 0 round 16px);
-  }
-  65% {
-    opacity: 1;
-    transform: scaleY(1.012) translateY(2px);
-    clip-path: inset(0 round 16px);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-    clip-path: inset(0 round 16px);
-  }
-}
-
-@keyframes liquid-detail-drop-bottom {
-  0% {
-    opacity: 0;
-    transform: scaleY(0.88) translateY(14px);
-    clip-path: inset(16% 0 0 0 round 16px);
-  }
-  65% {
-    opacity: 1;
-    transform: scaleY(1.012) translateY(-2px);
-    clip-path: inset(0 round 16px);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-    clip-path: inset(0 round 16px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .notch-shell[data-theme="glass"] .notch-finish,
-  .notch-shell[data-theme="glass"] .notch-detail::before {
-    transition: none;
-  }
-  .notch-surface, .notch-rest, .notch-cells {
-    transition: none !important;
-    transform: none !important;
-  }
-  .activity-orbit,
-  .activity-pulse-dot {
-    animation: none !important;
-  }
-  .notch-detail,
-  .notch.is-snapped .notch-surface {
-    animation: none !important;
-  }
-  .ring-fill {
-    animation: none !important;
-    transition: none;
-  }
-}
-
-/* Reference-photo Glass replaces painted Glass. */
-/* One neutral smoked layer keeps the native backdrop legible. */
-.liquid-layer { position:absolute;inset:0;pointer-events:none;overflow:hidden;isolation:isolate; }
-.liquid-layer canvas { display:block;width:100%;height:100%; }
-.notch-shell[data-theme="glass"] .liquid-layer::after {
-  content:"";position:absolute;inset:0;
-  background:linear-gradient(150deg,rgba(255,255,255,.055),transparent 42%,rgba(0,0,0,.045)),
-    rgba(12,12,14,max(var(--liquid-wash,.46),calc(var(--panel-opacity) * .45)));
-}
-.notch .liquid-layer { clip-path:url(#notch-finish-clip); }
-.notch-shell[data-theme="glass"] .notch-shape {
-  fill:rgba(20,20,23,max(.66,var(--panel-opacity)));
-}
-.notch-shell[data-theme="glass"][data-liquid-status="ready"] .notch-shape { fill:none;z-index:1; }
-.notch-shell[data-theme="glass"] .notch-glass-rim {
-  display:inline;fill:none;stroke:url(#notch-glass-rim);opacity:.85;
-  stroke-width:calc(3px * var(--notch-rim-scale,1));
-  clip-path:url(#notch-finish-clip);vector-effect:non-scaling-stroke;
-}
-.notch-liquid-edge { display:none; }
-.notch-shell[data-theme="glass"] .notch-liquid-edge {
-  display:inline;fill:none;stroke:rgba(235,244,252,.45);
-  stroke-width:calc(.7px * var(--notch-rim-scale,1));vector-effect:non-scaling-stroke;
-}
-.notch-shell[data-theme="glass"] .notch-cells { z-index:2; }
-.notch-shell[data-theme="glass"] .notch-rest {
-  background:linear-gradient(145deg,rgba(255,255,255,.2),rgba(20,20,23,.7));
-  border-width:calc(.5px * var(--notch-rim-scale,1));border-color:rgba(255,255,255,.25);
-}
-.notch-shell[data-theme="glass"] .ring-pct { text-shadow:0 1px 3px rgba(0,0,0,.6); }
-.notch-shell[data-theme="glass"] .notch-detail {
-  isolation:isolate;background:rgba(20,20,23,max(.66,var(--panel-opacity)));
-  border-width:calc(.5px * var(--notch-scale,1));border-color:rgba(255,255,255,.22);
-  box-shadow:0 12px 30px -8px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.09);
-}
-.notch-shell[data-theme="glass"] .notch-detail::after {
-  content:"";position:absolute;inset:0;padding:calc(.5px * var(--notch-rim-scale,1));
-  border-radius:inherit;pointer-events:none;
-  background:linear-gradient(145deg,rgba(255,255,255,.43),rgba(255,255,255,.04) 34%,
-    rgba(255,255,255,.08) 67%,rgba(255,255,255,.26));
-  mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude;
-}
-.notch-detail > .liquid-layer { border-radius:inherit;z-index:-1; }
-.notch-shell[data-theme="glass"] .detail-body {
-  background:transparent;box-shadow:none;text-shadow:0 1px 2px rgba(0,0,0,.45);
-}
-
-.notch-shell[data-theme="glass"] .notch-finish,
-.notch-shell[data-theme="glass"] .notch-detail::before { display:none; }
-
-
-/* --- Update Detail Card (Unified Quiet Luxury Detail Window) --- */
-.update-detail-card {
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-}
-
-.update-detail-card .quota-service-name {
-  display: flex;
-  align-items: center;
-  gap: calc(6px * var(--notch-scale, 1));
-  font-size: 12px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.9);
-  padding-bottom: calc(8px * var(--notch-scale, 1));
-  border-bottom: calc(1px * var(--notch-scale, 1)) solid rgba(255, 255, 255, 0.1);
-}
-
-.update-card-star {
-  flex-shrink: 0;
-  filter: drop-shadow(0 0 4px rgba(255, 208, 67, 0.6));
-}
-
+/* Update detail card & notch star */
+.update-detail-card { display: flex; flex-direction: column; }
+.update-detail-card .quota-service-name { color: rgba(255, 255, 255, 0.9); padding-bottom: calc(8px * var(--notch-scale, 1)); }
+.update-card-star { flex-shrink: 0; filter: drop-shadow(0 0 4px rgba(255, 208, 67, 0.6)); }
 .update-version-tag {
-  margin-left: auto;
-  font-size: 11px;
-  font-weight: 700;
-  color: #ffd043;
-  background: rgba(255, 208, 67, 0.12);
-  border: 1px solid rgba(255, 208, 67, 0.28);
-  padding: 1px 7px;
-  border-radius: 9999px;
-  letter-spacing: -0.01em;
+  margin-left: auto; font-size: 11px; font-weight: 700; color: #ffd043;
+  background: rgba(255, 208, 67, 0.12); border: 1px solid rgba(255, 208, 67, 0.28);
+  padding: 1px 7px; border-radius: 9999px; letter-spacing: -0.01em;
 }
-
-.update-card-actions {
-  display: flex;
-  gap: calc(8px * var(--notch-scale, 1));
-  width: 100%;
-  margin-top: calc(10px * var(--notch-scale, 1));
-}
-
+.update-card-actions { display: flex; gap: calc(8px * var(--notch-scale, 1)); width: 100%; margin-top: calc(10px * var(--notch-scale, 1)); }
 .update-action-btn {
-  flex: 1;
-  height: calc(27px * var(--notch-scale, 1));
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  font-size: 11.5px;
-  font-weight: 550;
-  cursor: pointer;
-  padding: 0 12px;
-  transition: all 140ms ease;
-  font-family: inherit;
-  line-height: 1;
+  flex: 1; height: calc(27px * var(--notch-scale, 1)); display: flex; align-items: center; justify-content: center;
+  border-radius: 6px; font: 550 11.5px/1 inherit; cursor: pointer; padding: 0 12px; transition: all 140ms ease;
 }
+.update-btn-cancel { background: rgba(239, 68, 68, 0.18); border: calc(1px * var(--notch-scale, 1)) solid rgba(239, 68, 68, 0.38); color: #fca5a5; }
+.update-btn-cancel:hover { background: rgba(239, 68, 68, 0.28); color: #fff; border-color: rgba(239, 68, 68, 0.6); box-shadow: 0 2px 8px rgba(239, 68, 68, 0.25); transform: translateY(-0.5px); }
+.update-btn-cancel:active { background: rgba(239, 68, 68, 0.38); transform: translateY(0.5px); }
+.update-btn-confirm { background: rgba(255, 255, 255, 0.14); border: calc(1px * var(--notch-scale, 1)) solid rgba(255, 255, 255, 0.28); color: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28); }
+.update-btn-confirm:hover { background: rgba(255, 255, 255, 0.22); border-color: rgba(255, 255, 255, 0.44); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.38); transform: translateY(-0.5px); }
+.update-btn-confirm:active { transform: translateY(0.5px); }
 
-.update-btn-cancel {
-  background: rgba(239, 68, 68, 0.18);
-  border: calc(1px * var(--notch-scale, 1)) solid rgba(239, 68, 68, 0.38);
-  color: #fca5a5;
-}
-
-.update-btn-cancel:hover {
-  background: rgba(239, 68, 68, 0.28);
-  color: #ffffff;
-  border-color: rgba(239, 68, 68, 0.6);
-  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.25);
-  transform: translateY(-0.5px);
-}
-
-.update-btn-cancel:active {
-  background: rgba(239, 68, 68, 0.38);
-  transform: translateY(0.5px);
-}
-
-.update-btn-confirm {
-  background: rgba(255, 255, 255, 0.14);
-  border: calc(1px * var(--notch-scale, 1)) solid rgba(255, 255, 255, 0.28);
-  color: #ffffff;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
-}
-
-.update-btn-confirm:hover {
-  background: rgba(255, 255, 255, 0.22);
-  border-color: rgba(255, 255, 255, 0.44);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.38);
-  transform: translateY(-0.5px);
-}
-
-.update-btn-confirm:active {
-  transform: translateY(0.5px);
-}
-
-/* --- Notch Update Star (Quiet Luxury In-Notch Indicator) --- */
-.notch-update-star {
-  position: absolute;
-  background: transparent;
-  border: none;
-  outline: none;
-  box-shadow: none;
-  cursor: pointer;
-  padding: 0;
-  z-index: 20;
-}
-
-.notch-update-star[hidden],
-.notch.is-folded .notch-update-star {
-  display: none !important;
-}
-
-/* Positioning inside notch glass: upper / start shoulder hover zone */
-.notch[data-edge="left"] .notch-update-star {
-  left: 0;
-  top: 0;
-  width: var(--notch-depth);
-  height: var(--notch-inset);
-}
-
-.notch[data-edge="right"] .notch-update-star {
-  right: 0;
-  top: 0;
-  width: var(--notch-depth);
-  height: var(--notch-inset);
-}
-
-.notch[data-edge="top"] .notch-update-star {
-  left: 0;
-  top: 0;
-  width: var(--notch-inset);
-  height: var(--notch-depth);
-}
-
-.notch[data-edge="bottom"] .notch-update-star {
-  left: 0;
-  bottom: 0;
-  width: var(--notch-inset);
-  height: var(--notch-depth);
-}
+.notch-update-star { position: absolute; background: transparent; border: none; outline: none; cursor: pointer; padding: 0; z-index: 20; }
+.notch.is-folded .notch-update-star { display: none !important; }
+.notch:is([data-edge="left"], [data-edge="right"]) .notch-update-star { top: 0; width: var(--notch-depth); height: var(--notch-inset); }
+.notch[data-edge="left"] .notch-update-star { left: 0; }
+.notch[data-edge="right"] .notch-update-star { right: 0; }
+.notch:is([data-edge="top"], [data-edge="bottom"]) .notch-update-star { left: 0; width: var(--notch-inset); height: var(--notch-depth); }
+.notch[data-edge="top"] .notch-update-star { top: 0; }
+.notch[data-edge="bottom"] .notch-update-star { bottom: 0; }
 
 .notch-star-svg {
-  position: absolute;
-  display: block;
-  overflow: visible;
-  pointer-events: none;
+  position: absolute; display: block; overflow: visible; pointer-events: none;
   filter: drop-shadow(0 0 3.5px rgba(255, 215, 0, 0.55)) drop-shadow(0 0 8px rgba(255, 208, 67, 0.35));
   transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), filter 180ms ease;
   animation: notch-star-glow 2.8s infinite ease-in-out;
 }
-
-.notch[data-edge="left"] .notch-star-svg {
-  left: calc(18px * var(--notch-scale, 1));
-  top: calc(18px * var(--notch-scale, 1));
-}
-
-.notch[data-edge="right"] .notch-star-svg {
-  right: calc(18px * var(--notch-scale, 1));
-  top: calc(18px * var(--notch-scale, 1));
-}
-
-.notch[data-edge="top"] .notch-star-svg {
-  left: calc(18px * var(--notch-scale, 1));
-  top: calc(18px * var(--notch-scale, 1));
-}
-
-.notch[data-edge="bottom"] .notch-star-svg {
-  left: calc(18px * var(--notch-scale, 1));
-  bottom: calc(18px * var(--notch-scale, 1));
-}
-
-.notch-update-star:hover .notch-star-svg {
-  transform: scale(1.16);
-  animation-play-state: paused;
-  filter: drop-shadow(0 0 6px rgba(255, 215, 0, 0.95)) drop-shadow(0 0 14px rgba(255, 208, 67, 0.75));
-}
-
-.notch-update-star:active .notch-star-svg {
-  transform: scale(0.92);
-}
-
+.notch:is([data-edge="left"], [data-edge="top"]) .notch-star-svg { left: calc(18px * var(--notch-scale, 1)); top: calc(18px * var(--notch-scale, 1)); }
+.notch[data-edge="right"] .notch-star-svg { right: calc(18px * var(--notch-scale, 1)); top: calc(18px * var(--notch-scale, 1)); }
+.notch[data-edge="bottom"] .notch-star-svg { left: calc(18px * var(--notch-scale, 1)); bottom: calc(18px * var(--notch-scale, 1)); }
+.notch-update-star:hover .notch-star-svg { transform: scale(1.16); animation-play-state: paused; filter: drop-shadow(0 0 6px rgba(255, 215, 0, 0.95)) drop-shadow(0 0 14px rgba(255, 208, 67, 0.75)); }
+.notch-update-star:active .notch-star-svg { transform: scale(0.92); }
 @keyframes notch-star-glow {
-  0%, 100% {
-    opacity: 0.85;
-    filter: drop-shadow(0 0 3px rgba(255, 215, 0, 0.45)) drop-shadow(0 0 6px rgba(255, 208, 67, 0.25));
-  }
-  50% {
-    opacity: 1;
-    filter: drop-shadow(0 0 6px rgba(255, 215, 0, 0.95)) drop-shadow(0 0 12px rgba(255, 208, 67, 0.65));
-  }
+  0%, 100% { opacity: 0.85; filter: drop-shadow(0 0 3px rgba(255, 215, 0, 0.45)) drop-shadow(0 0 6px rgba(255, 208, 67, 0.25)); }
+  50% { opacity: 1; filter: drop-shadow(0 0 6px rgba(255, 215, 0, 0.95)) drop-shadow(0 0 12px rgba(255, 208, 67, 0.65)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notch-shell[data-theme="glass"] :is(.notch-finish, .notch-detail::before) { transition: none; }
+  .notch-surface, .notch-rest, .notch-cells { transition: none !important; transform: none !important; }
+  .activity-orbit, .notch-detail, .notch.is-snapped .notch-surface, .notch-star-svg { animation: none !important; }
+  .ring-fill { animation: none !important; transition: none; }
 }
