@@ -147,7 +147,7 @@ fn parse_reset_time(raw: &str) -> Result<Option<chrono::DateTime<Utc>>, String> 
     Err("Invalid Antigravity reset time".into())
 }
 
-fn parse_quota(text: &str) -> Result<Vec<UsageWindow>, String> {
+pub fn parse_quota(text: &str) -> Result<Vec<UsageWindow>, String> {
     let clean = agy_cli::sanitize_terminal_output(text);
     if !clean.contains("Limit") && !clean.lines().any(|l| l.trim() == "Quota:") {
         return Err("No Antigravity quota report; check agy sign-in".into());

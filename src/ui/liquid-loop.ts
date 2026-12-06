@@ -52,7 +52,7 @@ export function createLiquidLoop<T>(io: {
         }
         releasePending = true;
       } finally {
-        await release();
+        while (releasePending) await release();
         busy = false;
         if (due !== -Infinity) {
           const nextInterval = io.interval(performance.now());

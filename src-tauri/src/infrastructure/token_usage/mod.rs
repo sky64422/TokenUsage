@@ -1,4 +1,4 @@
-mod reader;
+pub mod reader;
 mod recorded;
 
 use crate::domain::token_usage::{TokenLedger, TokenUsageSnapshot, TokenUsageStatus};
