@@ -137,11 +137,8 @@ npm install
 npm run tauri dev
 npm test
 npm run build
+npm run test:ui
 ```
-
-- 아키텍처 및 레이아웃 계약: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- 프로바이더 연동 가이드: [`docs/providers.md`](docs/providers.md)
-- 비주얼 시스템 및 디자인 원칙: [`DESIGN.md`](DESIGN.md)
 
 </details>
 

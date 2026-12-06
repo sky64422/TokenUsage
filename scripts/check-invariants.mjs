@@ -175,18 +175,16 @@ const scrollIdx = settingsTs.indexOf('class="settings-scroll"');
 check(headerIdx > -1 && tabsIdx > headerIdx && scrollIdx > tabsIdx, "Settings header and tabs must precede scrollable body");
 check(!/refresh_secs|새로고침\s*간격|갱신\s*주기/i.test(settingsTs), "Settings must not expose a refresh interval control");
 
-if (process.argv.includes("--check-docs")) {
-  for (const f of files.filter((p) => p.endsWith(".md"))) {
-    const abs = path.join(root, f);
-    if (!fs.existsSync(abs)) continue;
-    const text = fs.readFileSync(abs, "utf8");
-    const dir = path.dirname(abs);
-    for (const match of text.matchAll(/\[[^\]]*\]\(([^)#\s]+)(?:#[^)]*)?\)/g)) {
-      const target = match[1];
-      if (/^(https?:|mailto:|data:)/i.test(target)) continue;
-      const resolved = path.resolve(dir, target);
-      check(fs.existsSync(resolved), `Broken relative markdown link in ${f}: ${target}`);
-    }
+for (const f of files.filter((p) => p.endsWith(".md"))) {
+  const abs = path.join(root, f);
+  if (!fs.existsSync(abs)) continue;
+  const text = fs.readFileSync(abs, "utf8");
+  const dir = path.dirname(abs);
+  for (const match of text.matchAll(/\[[^\]]*\]\(([^)#\s]+)(?:#[^)]*)?\)/g)) {
+    const target = match[1];
+    if (/^(https?:|mailto:|data:)/i.test(target)) continue;
+    const resolved = path.resolve(dir, target);
+    check(fs.existsSync(resolved), `Broken relative markdown link in ${f}: ${target}`);
   }
 }
 
