@@ -690,8 +690,12 @@
   overflow-wrap: anywhere;
 }
 .notch-detail {
-  scrollbar-width: thin;
-  scrollbar-color: #404044 transparent;
+  scrollbar-width: none;
+}
+.notch-detail::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 body:has(.notch[data-edge="left"]) .notch-detail {
   transform-origin: left center;

@@ -111,12 +111,16 @@ pub fn read_snapshot() -> Result<ProviderSnapshot, String> {
     Ok(finish_snapshot(ProviderId::Agy, parse_quota(&text)?, None, Utc::now()))
 }
 
-fn parse_reset_time(raw: &str) -> Result<chrono::DateTime<Utc>, String> {
+fn parse_reset_time(raw: &str) -> Result<Option<chrono::DateTime<Utc>>, String> {
     use chrono::{DateTime, Local, LocalResult, NaiveDateTime, TimeZone};
     let trimmed = raw.trim();
     if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
         if dt.timestamp() > 0 {
-            return Ok(dt.with_timezone(&Utc));
+            return Ok(Some(dt.with_timezone(&Utc)));
+        }
+        // Official CLI emits Unix epoch (1970-01-01T00:00:00Z) when a window has no active reset timer.
+        if dt.timestamp() == 0 {
+            return Ok(None);
         }
     }
     for fmt in [
@@ -127,7 +131,10 @@ fn parse_reset_time(raw: &str) -> Result<chrono::DateTime<Utc>, String> {
     ] {
         if let Ok(dt) = DateTime::parse_from_str(trimmed, fmt) {
             if dt.timestamp() > 0 {
-                return Ok(dt.with_timezone(&Utc));
+                return Ok(Some(dt.with_timezone(&Utc)));
+            }
+            if dt.timestamp() == 0 {
+                return Ok(None);
             }
         }
     }
@@ -147,7 +154,10 @@ fn parse_reset_time(raw: &str) -> Result<chrono::DateTime<Utc>, String> {
                     LocalResult::None => Utc.from_utc_datetime(&naive),
                 };
                 if dt.timestamp() > 0 {
-                    return Ok(dt);
+                    return Ok(Some(dt));
+                }
+                if dt.timestamp() == 0 {
+                    return Ok(None);
                 }
             }
         }
@@ -200,7 +210,7 @@ fn parse_quota(text: &str) -> Result<Vec<UsageWindow>, String> {
             used,
             limit: Some(100.),
             unit: UsageUnit::Percent,
-            resets_at: Some(reset.to_rfc3339()),
+            resets_at: reset.map(|dt| dt.to_rfc3339()),
             used_percent: Some(used),
             label: Some(period.into()),
         };
@@ -358,5 +368,31 @@ Gemini 4 Argon\tGemini 4 Argon Weekly Limit\t0%\t2026-10-30T11:59:19Z\n";
         assert_eq!(windows[4].group.as_deref(), Some("Argon"));
         assert_eq!(windows[4].kind, WindowKind::Weekly);
         assert_eq!(windows[4].used_percent, Some(100.));
+    }
+
+    #[test]
+    fn epoch_sentinel_reset_time_parses_as_unset_without_degrading_report() {
+        let local_epoch = chrono::DateTime::from_timestamp(0, 0)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M")
+            .to_string();
+        let report = format!(
+            "Gemini Models\tWeekly Limit Remaining\t90%\t2026-12-13T05:14:12Z\n\
+             Gemini Models\tFive Hour Limit Remaining\t65%\t2026-12-06T10:14:12Z\n\
+             Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\n\
+             Claude and GPT models\tFive Hour Limit Remaining\t100%\t{local_epoch} LOC\n"
+        );
+        let windows = parse_quota(&report).expect("parse report with epoch sentinel");
+        assert_eq!(windows.len(), 4);
+        assert_eq!(windows[0].group.as_deref(), Some("Gemini"));
+        assert_eq!(windows[0].used_percent, Some(35.));
+        assert!(windows[0].resets_at.is_some());
+        assert_eq!(windows[2].group.as_deref(), Some("Claude"));
+        assert_eq!(windows[2].used_percent, Some(0.));
+        assert_eq!(windows[2].resets_at, None);
+        assert_eq!(windows[3].group.as_deref(), Some("Claude"));
+        assert_eq!(windows[3].used_percent, Some(0.));
+        assert_eq!(windows[3].resets_at, None);
     }
 }

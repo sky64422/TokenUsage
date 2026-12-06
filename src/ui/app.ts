@@ -232,6 +232,8 @@ export async function mountApp(root: HTMLElement): Promise<void> {
   let lastScaleVar = "";
   let lastContentScale = -1;
   let lastMonitorScale = -1;
+  let lastExpandedProvider: string | null = null;
+  let lastExpandedTarget: number | null = null;
   function paintLayout(next: NotchLayout) {
     const key = `${next.edge}:${next.scale}:${next.notch.x},${next.notch.y},${next.notch.width},${next.notch.height}:${next.window.x},${next.window.y},${next.window.width},${next.window.height}:${next.detail ? `${next.detail.x},${next.detail.y},${next.detail.width},${next.detail.height}` : "none"}`;
     if (key === lastLayoutKey) return;
@@ -293,6 +295,30 @@ export async function mountApp(root: HTMLElement): Promise<void> {
         }
       }
     }
+    if (
+      expanded
+      && !interaction.settings
+      && !interaction.update
+      && interaction.provider !== null
+      && interaction.provider === lastExpandedProvider
+      && target === lastExpandedTarget
+      && !detail.hidden
+      && layout?.detail
+      && layout.edge !== "bottom"
+    ) {
+      const currentTop = (layout.detail.y - layout.window.y) / layout.scale;
+      const maxHeight = layout.window.height / layout.scale;
+      const minHeight = Math.ceil(48 * scale);
+      if (height >= minHeight && currentTop + height <= maxHeight) {
+        const nextHeight = `${height}px`;
+        if (detail.style.height !== nextHeight) {
+          detail.style.height = nextHeight;
+          if (readyToCapture) liquidGlass.relayout();
+        }
+      }
+    }
+    lastExpandedProvider = expanded && !interaction.settings && !interaction.update ? interaction.provider : null;
+    lastExpandedTarget = target;
     surface.request({ expanded, height, target, providers: enabled() });
   }
 

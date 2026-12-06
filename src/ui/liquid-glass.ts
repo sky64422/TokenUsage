@@ -35,6 +35,7 @@ interface SurfaceLayer {
   scratchCtx: CanvasRenderingContext2D | null;
   padding: number;
   lastWash: string;
+  lastPos: string;
 }
 
 interface CapturedFrame {
@@ -91,7 +92,7 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
     canvas.style.filter = effect;
     return {
       surface, layer, canvas, ctx: null, filter, key: "", mappedKey: "", slot: index, generation: 0,
-      effect, scratch: null, scratchCtx: null, padding: 0, lastWash: "",
+      effect, scratch: null, scratchCtx: null, padding: 0, lastWash: "", lastPos: "",
     };
   });
 
@@ -111,6 +112,7 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
     if (!releaseBuffers) return;
     entry.key = "";
     entry.mappedKey = "";
+    entry.lastPos = "";
     entry.canvas.width = entry.canvas.height = 0;
     entry.canvas.style.filter = "";
     entry.filter.querySelector("feImage")?.removeAttribute("href");
@@ -348,6 +350,7 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
         const generation = entry.generation;
         const x = Math.max(0, Math.round(rect.x * ratio));
         const y = Math.max(0, Math.round(rect.y * ratio));
+        entry.lastPos = `${Math.round(rect.x)}:${Math.round(rect.y)}`;
         const w = Math.min(Math.round(width * ratio), Math.round(innerWidth * ratio) - x);
         const h = Math.min(Math.round(height * ratio), Math.round(innerHeight * ratio) - y);
         if (w <= 0 || h <= 0) continue;
@@ -396,19 +399,31 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
     relayout() {
       // Ignore position-only events, but invalidate an in-flight image as soon
       // as edge, size or DPI changes, before that image can paint the new shape.
+      const ratio = devicePixelRatio || 1;
       if (rail.classList.contains("is-dragging")) {
         for (const entry of entries) {
           const rect = entry.surface.getBoundingClientRect();
           const key = surfaceKey(Math.round(entry.surface.offsetWidth || rect.width),
-            Math.round(entry.surface.offsetHeight || rect.height), devicePixelRatio || 1);
+            Math.round(entry.surface.offsetHeight || rect.height), ratio);
           if (key !== entry.key) { entry.key = key; entry.generation++; }
         }
         return;
       }
-      entries.forEach(entry => {
-        entry.key = "";
-        entry.generation++;
-      });
+      for (const entry of entries) {
+        if (entry.surface.hidden) {
+          if (entry.key) { entry.key = ""; entry.lastPos = ""; entry.generation++; }
+          continue;
+        }
+        const rect = entry.surface.getBoundingClientRect();
+        const key = surfaceKey(Math.round(entry.surface.offsetWidth || rect.width),
+          Math.round(entry.surface.offsetHeight || rect.height), ratio);
+        const pos = `${Math.round(rect.x)}:${Math.round(rect.y)}`;
+        if (key !== entry.key || pos !== entry.lastPos) {
+          entry.key = "";
+          entry.lastPos = pos;
+          entry.generation++;
+        }
+      }
       lastChangedAt = performance.now();
       loop.refresh();
     },
