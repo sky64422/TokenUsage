@@ -20,6 +20,7 @@ class MockNode {
     if (sel === "details") return pick(c => c.tagName === "details", "details");
     if (sel === ".token-overview tbody") return pick(c => c.tagName === "tbody", "tbody");
     if (sel === ".token-trend") return pick(c => c.className === "token-trend", "div", "token-trend");
+    if (sel === ".token-cache-trend") return pick(c => c.className === "token-cache-trend", "div", "token-cache-trend");
     return new MockNode() as unknown as T;
   }
 }
@@ -50,18 +51,25 @@ describe("recorded token display and component", () => {
     expect(modelSegments({ ...data, totals: { ...data.totals, input: null } })).toEqual([]);
   });
 
-  beforeEach(() => vi.stubGlobal("document", { createElement: (t: string) => new MockNode(t) }));
+  beforeEach(() => vi.stubGlobal("document", {
+    createElement: (t: string) => new MockNode(t),
+    createElementNS: (_ns: string, t: string) => new MockNode(t),
+  }));
   afterEach(() => vi.unstubAllGlobals());
 
-  it("renders 30-day fixed trend chart and summary rows", () => {
+  it("renders 30-day fixed trend chart, cache hit line chart, and summary rows", () => {
     const root = new MockNode();
     const view = mountTokenDetails(root as unknown as HTMLElement, vi.fn());
-    const c = (input: number, output: number) => ({ input, output, cache_read: 0, cache_write: null, reasoning: null });
+    const c = (input: number, output: number, cache_read = 0) => ({ input, output, cache_read, cache_write: null, reasoning: null });
     const snapshot: TokenUsageSnapshot = {
       source: "local_records", status: "ready", as_of: "2026-10-20T12:00:00Z",
       today: { models: [], totals: c(100, 20) }, yesterday: { models: [], totals: c(80, 10) },
       week: { models: [], totals: c(500, 50) }, month: { models: [], totals: c(5000, 400) },
-      daily: [{ date: "2026-10-20", totals: c(1_200_000, 50_000) }, { date: "2026-10-19", totals: c(24_000, 1_000) }],
+      daily: [
+        { date: "2026-10-15", totals: c(1_000, 100, 500) },
+        { date: "2026-10-19", totals: c(24_000, 1_000, 18_000) },
+        { date: "2026-10-20", totals: c(1_200_000, 50_000, 1_200_000) },
+      ],
       windows: [],
     };
     view.update(snapshot);
@@ -76,5 +84,24 @@ describe("recorded token display and component", () => {
     expect(chart.children[29].dataset).toMatchObject({ tip: "10월 20일 · 1.3M Tok", state: "value" });
     expect(chart.children[28].dataset).toMatchObject({ tip: "10월 19일 · 25K Tok", state: "value" });
     expect(chart.children[0].dataset.state).toBe("unknown");
+
+    const cacheTrend = root.querySelector(".token-cache-trend")!;
+    expect(cacheTrend.children[0]).toMatchObject({ textContent: "캐시 히트", title: "최근 30일 일별 캐시 히트 비율" });
+    const cacheChart = cacheTrend.children[1];
+    const svg = cacheChart.children[0];
+    const slots = cacheChart.children[1];
+    expect(svg.tagName).toBe("svg");
+    expect(svg.children.map(el => el.attributes.class)).toEqual([
+      "token-cache-baseline",
+      "token-cache-point",
+      "token-cache-area",
+      "token-cache-line",
+    ]);
+    expect(slots.children).toHaveLength(30);
+    expect(slots.children[29].dataset).toMatchObject({ tip: "10월 20일 · 100% Hit", state: "value" });
+    expect(slots.children[28].dataset).toMatchObject({ tip: "10월 19일 · 75% Hit", state: "value" });
+    expect(slots.children[24].dataset).toMatchObject({ tip: "10월 15일 · 50% Hit", state: "value" });
+    expect(slots.children[0].dataset).toMatchObject({ tip: "9월 21일 · 기록 없음", state: "unknown" });
+    expect(slots.children[29].style.setProperty).toHaveBeenCalledWith("--hit-y", "13.64%");
   });
 });
