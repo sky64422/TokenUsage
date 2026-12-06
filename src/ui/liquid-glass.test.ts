@@ -225,4 +225,48 @@ describe("Liquid desktop capture lifecycle", () => {
     expect(invoke).toHaveBeenCalledWith("capture_liquid_backdrop", expect.objectContaining({ dragging: false }));
     renderer.destroy();
   });
+
+  it("locks canvas pixel size and compensates position shifts before resized capture paints", async () => {
+    vi.stubGlobal("ImageData", class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} });
+    const raf = stubManualRaf();
+    const makeFrame = (w: number, h: number) => {
+      const data = new ArrayBuffer(12 + w * h * 4);
+      new Uint8Array(data).set([76, 81, 48, 49]);
+      new DataView(data).setUint32(4, w, true);
+      new DataView(data).setUint32(8, h, true);
+      return data;
+    };
+    invoke.mockImplementation((cmd, args) => {
+      if (cmd !== "capture_liquid_backdrop") return Promise.resolve();
+      const pw = args.width + args.padding * 2, ph = args.height + args.padding * 2;
+      return Promise.resolve(makeFrame(pw, ph));
+    });
+    const { renderer, shell, detail } = fixture();
+    detail.offsetParent = shell;
+    detail.offsetLeft = 100; detail.offsetTop = 200;
+    detail.offsetWidth = 260; detail.offsetHeight = 220;
+    detail.rect = { x: 100, y: 200, width: 260, height: 220 };
+    renderer.setEnabled(true); raf.tick(performance.now()); await settle();
+    const canvas = detail.children[0].children[0];
+    expect(canvas.style.width).toBe("404px");
+    expect(canvas.style.height).toBe("364px");
+    expect(canvas.style.left).toBe("-72px");
+    expect(canvas.style.top).toBe("-72px");
+
+    detail.offsetTop = 140;
+    detail.offsetHeight = 360;
+    detail.rect = { x: 100, y: 140, width: 260, height: 360 };
+    renderer.relayout();
+    expect(canvas.style.width).toBe("404px");
+    expect(canvas.style.height).toBe("364px");
+    expect(canvas.style.left).toBe("-72px");
+    expect(canvas.style.top).toBe("-12px");
+
+    raf.tick(performance.now() + 20); await settle();
+    expect(canvas.style.width).toBe("404px");
+    expect(canvas.style.height).toBe("504px");
+    expect(canvas.style.left).toBe("-72px");
+    expect(canvas.style.top).toBe("-72px");
+    renderer.destroy();
+  });
 });

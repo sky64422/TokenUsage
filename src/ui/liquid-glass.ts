@@ -16,10 +16,11 @@ interface SurfaceLayer {
   surface: HTMLElement; layer: HTMLDivElement; canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D | null;
   filter: SVGFilterElement; key: string; mappedKey: string; slot: number; generation: number; effect: string;
   scratch: HTMLCanvasElement | null; scratchCtx: CanvasRenderingContext2D | null; padding: number; lastWash: string; lastPos: string;
+  paintedX: number | null; paintedY: number | null;
 }
 interface CapturedFrame {
   entry: SurfaceLayer; pixels: Uint8ClampedArray; width: number; height: number;
-  logicalWidth: number; logicalHeight: number; key: string; generation: number;
+  logicalWidth: number; logicalHeight: number; capturedX: number; capturedY: number; key: string; generation: number;
 }
 
 export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: HTMLElement) {
@@ -57,6 +58,7 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
     return {
       surface, layer, canvas, ctx: null, filter, key: "", mappedKey: "", slot: index, generation: 0,
       effect: "", scratch: null, scratchCtx: null, padding: 0, lastWash: "", lastPos: "",
+      paintedX: null, paintedY: null,
     };
   });
 
@@ -65,15 +67,19 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
   let lastEventRefresh = -Infinity, lastCaptureAt = -Infinity;
   let eventTimer: ReturnType<typeof setTimeout> | undefined, blurTimer: ReturnType<typeof setTimeout> | undefined;
 
+  const surfacePos = (surface: HTMLElement, rect: DOMRect) =>
+    surface.offsetParent ? { x: surface.offsetLeft, y: surface.offsetTop } : { x: Math.round(rect.x), y: Math.round(rect.y) };
+
   const clear = (releaseBuffers = false) => entries.forEach(entry => {
     entry.layer.hidden = true;
     entry.generation++;
     entry.lastWash = "";
+    entry.paintedX = entry.paintedY = null;
     delete entry.surface.dataset.contrast;
     if (!releaseBuffers) return;
     entry.key = entry.mappedKey = entry.lastPos = "";
     entry.canvas.width = entry.canvas.height = 0;
-    entry.canvas.style.filter = "";
+    Object.assign(entry.canvas.style, { filter: "", position: "", left: "", top: "", width: "", height: "" });
     entry.filter.querySelector("feImage")?.removeAttribute("href");
     if (entry.scratch) { entry.scratch.width = entry.scratch.height = 0; entry.scratch = entry.scratchCtx = null; }
   });
@@ -90,7 +96,7 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
     capture,
     paint: (frames, now) => {
       let painted = false;
-      for (const { entry, pixels, width, height, logicalWidth, logicalHeight, key, generation } of frames) {
+      for (const { entry, pixels, width, height, logicalWidth, logicalHeight, capturedX, capturedY, key, generation } of frames) {
         if (entry.key !== key || entry.generation !== generation || entry.surface.hidden) continue;
         if (entry.mappedKey !== key) { mapFor(entry, logicalWidth, logicalHeight); entry.mappedKey = key; }
         const ctx = entry.ctx ?? (entry.ctx = entry.canvas.getContext("2d", { alpha: false }));
@@ -112,6 +118,11 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
           sctx!.putImageData(image, 0, 0);
           ctx.drawImage(scratch, 0, 0, width, height, 0, 0, entry.canvas.width, entry.canvas.height);
         }
+        const cur = surfacePos(entry.surface, entry.surface.getBoundingClientRect());
+        entry.paintedX = capturedX;
+        entry.paintedY = capturedY;
+        entry.canvas.style.left = `${capturedX - cur.x - entry.padding}px`;
+        entry.canvas.style.top = `${capturedY - cur.y - entry.padding}px`;
         if (entry.layer.hidden) entry.layer.hidden = false;
         painted = true;
       }
@@ -167,9 +178,13 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
     entry.padding = pad;
     entry.canvas.width = width + pad * 2;
     entry.canvas.height = height + pad * 2;
-    Object.assign(entry.canvas.style, pad
-      ? { position: "absolute", left: `-${pad}px`, top: `-${pad}px`, width: `calc(100% + ${pad * 2}px)`, height: `calc(100% + ${pad * 2}px)` }
-      : { position: "", left: "", top: "", width: "", height: "" });
+    Object.assign(entry.canvas.style, {
+      position: "absolute",
+      left: `${-pad}px`,
+      top: `${-pad}px`,
+      width: `${width + pad * 2}px`,
+      height: `${height + pad * 2}px`,
+    });
     if (material.displacement === 0) return;
 
     const contentScale = Number(getComputedStyle(entry.surface).getPropertyValue("--notch-scale")) || 1;
@@ -241,6 +256,7 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
         const key = surfaceKey(width, height, ratio);
         if (key !== entry.key) { entry.key = key; entry.generation++; }
         const generation = entry.generation;
+        const pos = surfacePos(entry.surface, rect);
         const x = Math.max(0, Math.round(rect.x * ratio));
         const y = Math.max(0, Math.round(rect.y * ratio));
         entry.lastPos = `${Math.round(rect.x)}:${Math.round(rect.y)}`;
@@ -254,7 +270,7 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
         });
         if (!data.byteLength || entry.key !== key || entry.generation !== generation) continue;
         const pw = w + padding * 2, ph = h + padding * 2;
-        frames.push({ entry, pixels: decodeLiquidFrame(data, pw, ph), width: pw, height: ph, logicalWidth: width, logicalHeight: height, key, generation });
+        frames.push({ entry, pixels: decodeLiquidFrame(data, pw, ph), width: pw, height: ph, logicalWidth: width, logicalHeight: height, capturedX: pos.x, capturedY: pos.y, key, generation });
       }
       return frames;
     } catch (error) {
@@ -293,6 +309,11 @@ export function mountLiquidGlass(shell: HTMLElement, rail: HTMLElement, detail: 
           if (key !== entry.key) { entry.key = key; entry.generation++; }
         } else if (key !== entry.key || pos !== entry.lastPos) {
           entry.key = ""; entry.lastPos = pos; entry.generation++;
+          if (!entry.layer.hidden && entry.paintedX !== null && entry.paintedY !== null) {
+            const cur = surfacePos(entry.surface, rect);
+            entry.canvas.style.left = `${entry.paintedX - cur.x - entry.padding}px`;
+            entry.canvas.style.top = `${entry.paintedY - cur.y - entry.padding}px`;
+          }
         }
       }
       if (!dragging) { lastChangedAt = performance.now(); loop.refresh(); }
