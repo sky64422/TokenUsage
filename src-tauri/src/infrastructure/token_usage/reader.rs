@@ -77,7 +77,7 @@ impl Cursor {
 }
 
 pub struct TokenReader {
-    provider: ProviderId, root: PathBuf, queue: VecDeque<PathBuf>, directory: Option<ReadDir>,
+    provider: ProviderId, roots: Vec<PathBuf>, resolver: Option<Box<dyn Fn() -> Vec<PathBuf> + Send>>, queue: VecDeque<PathBuf>, directory: Option<ReadDir>,
     files: BTreeMap<PathBuf, Cursor>, ledger: TokenLedger,
     discovered: bool, limited: bool, discovery_error: bool,
     last_discovery: DateTime<Local>, file_turn: usize, coverage_gap: Option<NaiveDate>,
@@ -85,17 +85,22 @@ pub struct TokenReader {
 
 impl TokenReader {
     pub fn new(root: PathBuf) -> Self { Self::for_provider(ProviderId::Codex, root) }
-    pub fn for_provider(provider: ProviderId, root: PathBuf) -> Self {
+    pub fn for_provider(provider: ProviderId, root: PathBuf) -> Self { Self::for_roots(provider, vec![root]) }
+    pub fn for_roots(provider: ProviderId, roots: Vec<PathBuf>) -> Self {
         Self {
-            provider, queue: VecDeque::from([root.clone()]), root, directory: None, files: BTreeMap::new(),
+            provider, queue: roots.iter().cloned().collect(), roots, resolver: None, directory: None, files: BTreeMap::new(),
             ledger: TokenLedger::default(), discovered: false, limited: false, discovery_error: false,
             last_discovery: Local::now(), file_turn: 0, coverage_gap: None,
         }
     }
 
+    pub fn with_resolver(mut self, resolver: Box<dyn Fn() -> Vec<PathBuf> + Send>) -> Self { self.resolver = Some(resolver); self }
+
     pub fn scan(&mut self, now: DateTime<Local>) {
-        if self.discovered && (now - self.last_discovery).num_seconds() >= DISCOVERY_SECONDS {
-            self.queue.push_back(self.root.clone());
+        let elapsed = (now - self.last_discovery).num_seconds();
+        if self.discovered && !(0..DISCOVERY_SECONDS).contains(&elapsed) {
+            if let Some(resolve) = &self.resolver { let r = resolve(); if !r.is_empty() { self.roots = r; } }
+            self.queue.extend(self.roots.iter().cloned());
             self.discovered = false; self.discovery_error = false; self.limited = false;
         }
         self.discover(now);
@@ -162,7 +167,7 @@ impl TokenReader {
             let Ok(kind) = entry.file_type() else { self.discovery_error = true; continue; };
             if kind.is_symlink() { continue; }
             let path = entry.path();
-            if self.provider == ProviderId::Agy && !agy_source_path(&self.root, &path, kind.is_dir()) { continue; }
+            if self.provider == ProviderId::Agy && !agy_source_path(&self.roots, &path, kind.is_dir()) { continue; }
             if kind.is_dir() {
                 if self.queue.len() < MAX_FILES { self.queue.push_back(path); } else { self.limited = true; }
             } else if kind.is_file() && path.extension().is_some_and(|e| e == "jsonl") {
@@ -278,8 +283,8 @@ fn append_pending(c: &mut Cursor, segment: &[u8], pending_bytes: &mut usize) -> 
 
 fn fingerprint(bytes: &[u8]) -> u64 { let mut h = DefaultHasher::new(); bytes.hash(&mut h); h.finish() }
 
-fn agy_source_path(root: &Path, path: &Path, dir: bool) -> bool {
-    let Ok(rel) = path.strip_prefix(root) else { return false; };
+fn agy_source_path(roots: &[PathBuf], path: &Path, dir: bool) -> bool {
+    let Some(rel) = roots.iter().find_map(|r| path.strip_prefix(r).ok()) else { return false; };
     let parts: Vec<_> = rel.components().map(|c| c.as_os_str()).collect();
     if parts.is_empty() || !parts[0].to_string_lossy().starts_with("antigravity") { return false; }
     match parts.len() {
@@ -317,8 +322,8 @@ fn ingest_codex(line: &[u8], owner: &str, c: &mut Cursor, ledger: &mut TokenLedg
                 info.total_token_usage,
                 rec.timestamp.as_deref().and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|d| d.with_timezone(&Local)),
             ) else { c.partial = true; return; };
-            let prev = c.previous.replace(total.clone());
             if !total.valid() { c.partial = true; return; }
+            let prev = c.previous.replace(total.clone());
             if prev.as_ref() == Some(&total) { return; }
             let counts = match prev {
                 Some(pr) if pr.valid() => total.delta(&pr),

@@ -100,7 +100,7 @@ struct AgyCache {
 }
 
 impl AgyCache {
-    fn sample(&mut self, gemini_dir: &Path, now: DateTime<Utc>) -> (ActivityState, Option<DateTime<Utc>>) {
+    fn sample(&mut self, gemini_dirs: &[PathBuf], now: DateTime<Utc>) -> (ActivityState, Option<DateTime<Utc>>) {
         let stale = is_stale(self.last_discovery, now);
         let brain_changed = !stale
             && (self.brain_dirs.is_empty()
@@ -108,7 +108,7 @@ impl AgyCache {
                     fs::metadata(d).ok().and_then(|m| m.modified().ok()) != *prev
                 }));
         if stale || brain_changed {
-            self.rediscover(gemini_dir);
+            self.rediscover(gemini_dirs);
             self.last_discovery = Some(now);
         }
         let newest = self
@@ -119,11 +119,12 @@ impl AgyCache {
         classify_antigravity(newest, now)
     }
 
-    fn rediscover(&mut self, gemini_dir: &Path) {
+    fn rediscover(&mut self, gemini_dirs: &[PathBuf]) {
         self.brain_dirs.clear();
         self.transcripts.clear();
-        let Ok(rd) = fs::read_dir(gemini_dir) else { return };
         let mut candidates: Vec<(SystemTime, PathBuf)> = Vec::new();
+        for gemini_dir in gemini_dirs {
+        let Ok(rd) = fs::read_dir(gemini_dir) else { continue };
         for entry in rd.flatten() {
             if !entry.file_name().to_string_lossy().starts_with("antigravity") {
                 continue;
@@ -138,6 +139,7 @@ impl AgyCache {
                     candidates.push((modified, path));
                 }
             }
+        }
         }
         trim_newest(&mut candidates, MAX_AGY_TRACKED);
         self.transcripts.extend(candidates.into_iter().map(|(_, p)| p));
@@ -171,11 +173,11 @@ impl ActivityMonitor {
             codex_db_cache: CodexDbCache::default(),
             claude_root: paths::claude_home().map(|p| p.join("projects")),
             grok_root: paths::grok_home().map(|p| p.join("sessions")),
-            agy_root: dirs::home_dir().map(|p| p.join(".gemini")),
+            agy_root: paths::gemini_home(),
             agy_cache: AgyCache::default(),
             files: HashMap::new(),
             last_discovery: None,
-            disabled: std::env::var("TOKENUSAGE_SKIP_DIRECT_QUOTA").as_deref() == Ok("1"),
+            disabled: crate::infrastructure::providers::quota::http::skip_direct_quota(),
         }
     }
 
@@ -191,10 +193,9 @@ impl ActivityMonitor {
         }
         let agy = if self.disabled {
             (ActivityState::Unknown, None)
-        } else if let Some(root) = self.agy_root.clone() {
-            self.agy_cache.sample(&root, now)
         } else {
-            (ActivityState::Unknown, None)
+            let roots = paths::with_wsl(self.agy_root.clone(), ".gemini");
+            if roots.is_empty() { (ActivityState::Unknown, None) } else { self.agy_cache.sample(&roots, now) }
         };
         let codex_db = (!self.disabled).then(|| self.check_codex_db(now)).flatten();
 
@@ -229,8 +230,10 @@ impl ActivityMonitor {
         wal_os.push("-wal");
         let combined = (db_sig, file_sig(&PathBuf::from(wal_os)));
         if self.codex_db_cache.sig != Some(combined) {
-            self.codex_db_cache.started_at = query_codex_db(db_path);
-            self.codex_db_cache.sig = Some(combined);
+            if let Ok(started) = query_codex_db(db_path) {
+                self.codex_db_cache.started_at = started;
+                self.codex_db_cache.sig = Some(combined);
+            }
         }
         let started = self.codex_db_cache.started_at?;
         (now >= started && now - started <= Duration::minutes(10)).then_some(ProviderActivity {
@@ -242,25 +245,29 @@ impl ActivityMonitor {
 
     fn discover(&mut self, now: DateTime<Utc>) {
         let mut selected = HashSet::new();
+        let wsl = paths::wsl_homes();
+        let roots = |native: &Option<PathBuf>, rel: &str| -> Vec<PathBuf> {
+            native.iter().cloned().chain(wsl.iter().map(|h| h.join(rel))).collect()
+        };
         for provider in [ProviderId::Codex, ProviderId::Claude, ProviderId::Grok] {
             let mut candidates = Vec::new();
             let mut budget = MAX_DISCOVERY_ENTRIES;
             match provider {
                 ProviderId::Codex => {
-                    if let Some(root) = &self.codex_root {
+                    for root in roots(&self.codex_root, ".codex/sessions") {
                         for day in [now, now + Duration::days(1), now - Duration::days(1)] {
                             collect(&root.join(day.format("%Y/%m/%d").to_string()), 0, &mut budget, &mut candidates, is_jsonl);
                         }
                     }
                 }
                 ProviderId::Claude => {
-                    if let Some(root) = &self.claude_root {
-                        collect(root, 1, &mut budget, &mut candidates, is_jsonl);
+                    for root in roots(&self.claude_root, ".claude/projects") {
+                        collect(&root, 1, &mut budget, &mut candidates, is_jsonl);
                     }
                 }
                 ProviderId::Grok => {
-                    if let Some(root) = &self.grok_root {
-                        collect(root, 2, &mut budget, &mut candidates, |p| p.file_name().is_some_and(|n| n == "events.jsonl"));
+                    for root in roots(&self.grok_root, ".grok/sessions") {
+                        collect(&root, 2, &mut budget, &mut candidates, |p| p.file_name().is_some_and(|n| n == "events.jsonl"));
                     }
                 }
                 _ => {}
@@ -288,22 +295,26 @@ fn trim_newest(candidates: &mut Vec<(SystemTime, PathBuf)>, max: usize) {
     }
 }
 
-fn query_codex_db(db_path: &Path) -> Option<DateTime<Utc>> {
+fn query_codex_db(db_path: &Path) -> Result<Option<DateTime<Utc>>, ()> {
     let conn = rusqlite::Connection::open_with_flags(
         db_path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ).ok()?;
+    ).map_err(|_| ())?;
     let mut stmt = conn
         .prepare("SELECT started_at FROM thread_turns WHERE status = 'inProgress' ORDER BY started_at DESC LIMIT 1")
-        .ok()?;
-    let raw: i64 = stmt.query([]).ok()?.next().ok()??.get(0).unwrap_or(0);
-    if raw <= 0 {
+        .map_err(|_| ())?;
+    let mut rows = stmt.query([]).map_err(|_| ())?;
+    let Some(row) = rows.next().map_err(|_| ())? else {
+        return Ok(None);
+    };
+    let raw: i64 = row.get(0).unwrap_or(0);
+    Ok(if raw <= 0 {
         None
     } else if raw > 10_000_000_000 {
         DateTime::from_timestamp_millis(raw)
     } else {
         DateTime::from_timestamp(raw, 0)
-    }
+    })
 }
 
 fn collect(root: &Path, depth: usize, budget: &mut usize, files: &mut Vec<(SystemTime, PathBuf)>, pred: fn(&Path) -> bool) {
@@ -406,10 +417,10 @@ mod tests {
         fs::create_dir_all(&logs).unwrap();
         fs::write(logs.join("transcript.jsonl"), b"{\"type\":\"done\"}\n").unwrap();
         let t = Utc::now();
-        let (s, at) = AgyCache::default().sample(dir.path(), t);
+        let (s, at) = AgyCache::default().sample(&[dir.path().to_path_buf()], t);
         assert_eq!(s, ActivityState::Running);
         assert!(at.is_some());
-        assert_eq!(AgyCache::default().sample(dir.path(), t + Duration::seconds(60)).0, ActivityState::Recent);
-        assert_eq!(AgyCache::default().sample(dir.path(), t + Duration::seconds(300)).0, ActivityState::Idle);
+        assert_eq!(AgyCache::default().sample(&[dir.path().to_path_buf()], t + Duration::seconds(60)).0, ActivityState::Recent);
+        assert_eq!(AgyCache::default().sample(&[dir.path().to_path_buf()], t + Duration::seconds(300)).0, ActivityState::Idle);
     }
 }
