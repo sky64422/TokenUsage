@@ -13,6 +13,9 @@ pub fn is_out_of_topmost_band(window: &WebviewWindow) -> bool {
     let Ok(raw) = window.hwnd() else { return false };
     let hwnd = HWND(raw.0 as _);
 
+    if !unsafe { IsWindowVisible(hwnd).as_bool() } {
+        return false;
+    }
     let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
     if (ex_style as u32 & WS_EX_TOPMOST.0) == 0 {
         return true;

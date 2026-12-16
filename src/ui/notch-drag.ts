@@ -32,7 +32,15 @@ export function createNotchDrag(handlers: DragHandlers) {
   };
   const finish = (cancel: boolean) => {
     const id = sessionId;
-    if (id !== null) chain = chain.then(() => handlers.finish(id, cancel)).catch(handlers.fail);
+    if (id !== null) {
+      chain = chain.then(() => {
+        if (sessionId !== id && !cancel) return;
+        return handlers.finish(id, cancel);
+      }).catch(error => {
+        if (sessionId === id) { sessionId = pressed = null; releaseCapture(); armed = dragging = false; paint(); }
+        handlers.fail(error);
+      });
+    }
   };
   return {
     get sessionId() { return sessionId; },
@@ -53,7 +61,13 @@ export function createNotchDrag(handlers: DragHandlers) {
       handlers.onStart();
       captured = { element: pointer.capture, id: pointer.id };
       logCaptureEvent("DRAG", `start() sessionId=${id} pointerId=${pointer.id} acquired setPointerCapture`);
-      captured.element.setPointerCapture(pointer.id);
+      try {
+        captured.element.setPointerCapture(pointer.id);
+      } catch (error) {
+        sessionId = pressed = null; captured = null;
+        handlers.fail(error);
+        return false;
+      }
       chain = chain.then(() => handlers.begin(id)).catch(error => {
         if (sessionId === id) { sessionId = pressed = null; releaseCapture(); armed = false; paint(); }
         handlers.fail(error);

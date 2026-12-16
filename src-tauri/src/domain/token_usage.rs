@@ -27,6 +27,9 @@ impl TokenCounts {
             if a.is_some() && b.is_some() && next.is_none() { ok = false; }
             *a = next;
         }
+        if self.input.zip(self.output).is_some_and(|(i, o)| i.checked_add(o).is_none()) {
+            ok = false;
+        }
         ok
     }
 }
@@ -138,7 +141,10 @@ impl TokenLedger {
         }
     }
     pub fn register_lineage(&mut self, session: &str, parent: &str) {
-        if session != parent && self.lineage.len() < MAX_RETAINED_RECORDS && self.lineage.get(session).is_none_or(|o| o != parent) {
+        if session != parent
+            && (self.lineage.contains_key(session) || self.lineage.len() < MAX_RETAINED_RECORDS)
+            && self.lineage.get(session).is_none_or(|o| o != parent)
+        {
             self.lineage.insert(session.into(), parent.into());
             self.revision = self.revision.wrapping_add(1);
         }
@@ -148,7 +154,10 @@ impl TokenLedger {
         let Some(mut root) = self.lineage.get(session).map(String::as_str) else { return Cow::Borrowed(key); };
         let mut seen = vec![session];
         for _ in 1..MAX_LINEAGE_DEPTH {
-            if seen.contains(&root) { break; }
+            if let Some(pos) = seen.iter().position(|&s| s == root) {
+                root = *seen[pos..].iter().min().unwrap_or(&root);
+                break;
+            }
             seen.push(root);
             let Some(p) = self.lineage.get(root) else { break; };
             root = p.as_str();
@@ -159,6 +168,10 @@ impl TokenLedger {
         self.upsert_inner(owner, key, None, at, model, counts);
     }
     fn upsert_inner(&mut self, owner: &str, key: &str, event: Option<&str>, at: DateTime<Local>, model: Option<String>, counts: TokenCounts) {
+        let date = at.date_naive();
+        if self.pruned_through.is_some_and(|p| date < p) {
+            self.pruned_through = None;
+        }
         if let Some(existing) = self.files.get_mut(owner).and_then(|r| r.get_mut(key)) {
             if existing.at != at || existing.model != model || existing.counts != counts || existing.event.as_deref() != event {
                 self.event_records = self.event_records - usize::from(existing.event.is_some()) + usize::from(event.is_some());
@@ -258,19 +271,20 @@ impl TokenLedger {
         for (owner, rows) in &self.files {
             for r in rows.values() {
                 if r.at > now { next_record = Some(next_record.map_or(r.at, |a: DateTime<Local>| a.min(r.at))); continue; }
-                if r.date < oldest { continue; }
+                let r_date = r.at.with_timezone(now.offset()).date_naive();
+                if r_date < oldest { continue; }
                 if !event_owners.is_empty() && r.event.as_deref().is_some_and(|e| event_owners.get(e).is_some_and(|s| *s != owner.as_str())) { continue; }
                 if need_dedup && !seen.insert(self.logical_key(&r.key)) { continue; }
                 if !r.counts.valid() { status = TokenUsageStatus::Partial; continue; }
                 let m = r.model.as_deref();
-                if r.date >= first_30d {
+                if r_date >= first_30d {
                     if !merge_map(&mut month, m, &r.counts) { status = TokenUsageStatus::Partial; }
-                    let idx = (r.date - first_30d).num_days() as usize;
+                    let idx = (r_date - first_30d).num_days() as usize;
                     if idx < 30 && !merge_slot(&mut daily[idx], &r.counts) { status = TokenUsageStatus::Partial; }
                 }
-                if r.date == yesterday_date && !merge_map(&mut yesterday, m, &r.counts) { status = TokenUsageStatus::Partial; }
-                if r.date >= first_week && !merge_map(&mut week, m, &r.counts) { status = TokenUsageStatus::Partial; }
-                if r.date == now_date && !merge_map(&mut today, m, &r.counts) { status = TokenUsageStatus::Partial; }
+                if r_date == yesterday_date && !merge_map(&mut yesterday, m, &r.counts) { status = TokenUsageStatus::Partial; }
+                if r_date >= first_week && !merge_map(&mut week, m, &r.counts) { status = TokenUsageStatus::Partial; }
+                if r_date == now_date && !merge_map(&mut today, m, &r.counts) { status = TokenUsageStatus::Partial; }
                 for (w, b) in &mut win_buckets {
                     if r.at >= w.start && w.matches_model(m) && !merge_map(b, m, &r.counts) { status = TokenUsageStatus::Partial; }
                 }

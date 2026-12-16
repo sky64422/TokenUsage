@@ -101,7 +101,11 @@ impl NotchLayout {
     fn hit_panel(&self, panel: Rect, x: f64, y: f64) -> bool {
         if panel.contains(x, y) {
             let r = (DETAIL_RADIUS * self.scale).min(panel.width / 2.).min(panel.height / 2.);
-            let (dx, dy) = (x - x.clamp(panel.x + r, panel.x + panel.width - r), y - y.clamp(panel.y + r, panel.y + panel.height - r));
+            let (min_x, max_x) = (panel.x + r, panel.x + panel.width - r);
+            let (min_y, max_y) = (panel.y + r, panel.y + panel.height - r);
+            let cx = if min_x <= max_x { x.clamp(min_x, max_x) } else { (min_x + max_x) * 0.5 };
+            let cy = if min_y <= max_y { y.clamp(min_y, max_y) } else { (min_y + max_y) * 0.5 };
+            let (dx, dy) = (x - cx, y - cy);
             if dx * dx + dy * dy <= r * r { return true; }
         }
         let (n, gap) = (self.notch, (GAP * self.scale).round());
@@ -156,7 +160,14 @@ pub fn calculate_layout_full(
     detail_height: f64, target: Option<f64>, toast_active: bool,
 ) -> Result<NotchLayout, String> {
     p.validate()?;
-    if !m.scale.is_finite() || m.scale <= 0. || count == 0 || count > super::types::ProviderId::all().len() {
+    let rect_valid = |r: Rect| {
+        r.x.is_finite() && r.y.is_finite() && r.width.is_finite() && r.height.is_finite()
+            && r.width >= 0. && r.height >= 0.
+    };
+    if !m.scale.is_finite() || m.scale <= 0. || count == 0 || count > super::types::ProviderId::all().len()
+        || !rect_valid(m.bounds) || !rect_valid(m.work)
+        || !detail_height.is_finite() || target.is_some_and(|t| !t.is_finite())
+    {
         return Err("Invalid notch dimensions".into());
     }
     let (b, w, s) = (m.bounds, m.work, m.scale);
@@ -175,7 +186,9 @@ pub fn calculate_layout_full(
     let depth = (DEPTH * cs * s).round();
     let gap = (GAP * s).round();
     let span = if edge.vertical() { w.height } else { w.width };
-    if len > span || depth > w.width.min(w.height) { return Err("Display is too small for the notch".into()); }
+    if len < 1. || depth < 1. || len > span || depth > w.width.min(w.height) {
+        return Err("Display is too small for the notch".into());
+    }
     let offset = ((span - len) * p.offset).round();
     let notch = match edge {
         NotchEdge::Right => Rect { x: b.x + b.width - depth, y: w.y + offset, width: depth, height: len },
@@ -218,13 +231,19 @@ pub fn calculate_layout_full(
         Some(place_inward(dw, dh, target, true))
     } else { None };
     let toast = if toast_active {
-        let (tw, th) = ((TOAST_WIDTH * cs * s).ceil().min(max_w), (TOAST_HEIGHT * cs * s).ceil());
+        let (tw, th) = (
+            (TOAST_WIDTH * cs * s).ceil().min(max_w),
+            (TOAST_HEIGHT * cs * s).ceil().min(available_detail_height(notch, w, edge, gap)),
+        );
         (tw > 0. && th > 0.).then(|| place_inward(tw, th, None, false))
     } else { None };
+    let mut window = surface_canvas(notch, w, edge, s, cs);
+    if let Some(d) = detail { window = window.union(d); }
+    if let Some(t) = toast { window = window.union(t); }
 
     Ok(NotchLayout {
         edge, anchor_x, anchor_y, notch, detail, toast,
-        window: surface_canvas(notch, w, edge, s, cs), scale: s, monitor: m.name.clone(),
+        window, scale: s, monitor: m.name.clone(),
         metrics: NotchMetrics {
             content_scale: cs, depth: DEPTH * cs, cell, shoulder: SHOULDER * cs,
             inner_radius: INNER_RADIUS * cs, inset, detail_radius: DETAIL_RADIUS * cs,
@@ -241,12 +260,12 @@ fn surface_canvas(notch: Rect, work: Rect, edge: NotchEdge, scale: f64, cs: f64)
     if width <= 0. || height <= 0. { return notch; }
     let reserve = if edge.vertical() {
         let center = notch.y + notch.height / 2.;
-        let top = (center - height).floor().clamp(work.y, work.y + work.height - height);
+        let top = (center - height).floor().clamp(work.y, (work.y + work.height - height).max(work.y));
         let bottom = (center + height).ceil().min(work.y + work.height);
         Rect { x: if edge == NotchEdge::Left { notch.x + notch.width + gap } else { notch.x - gap - width }, y: top, width, height: bottom - top }
     } else {
         let center = notch.x + notch.width / 2.;
-        let left = (center - width).floor().clamp(work.x, work.x + work.width - width);
+        let left = (center - width).floor().clamp(work.x, (work.x + work.width - width).max(work.x));
         let right = (center + width).ceil().min(work.x + work.width);
         Rect { x: left, y: if edge == NotchEdge::Top { notch.y + notch.height + gap } else { notch.y - gap - height }, width: right - left, height }
     };

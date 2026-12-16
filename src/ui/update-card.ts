@@ -21,7 +21,13 @@ export function mountUpdateCard(root: HTMLElement, options?: { onConfirm?: () =>
     catch (err) { console.error("Update failed", err); confirmBtn.disabled = false; confirmBtn.textContent = "설치"; }
   });
   return {
-    setUpdate(info) { if (info) versionTag.textContent = `v${info.version}`; },
+    setUpdate(info) {
+      if (info) {
+        versionTag.textContent = `v${info.version}`;
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = "설치";
+      }
+    },
     destroy() { root.innerHTML = ""; },
   };
 }

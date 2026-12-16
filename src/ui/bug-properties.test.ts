@@ -10,6 +10,7 @@ import {
   formatCountdown,
   formatModelLabel,
   formatPct,
+  formatTokenPercent,
   formatWindowLabel,
   formatWindowReset,
   isOver,
@@ -34,6 +35,7 @@ import {
   snapOpacityPct,
 } from "./opacity";
 import { cacheReadPercent, formatTokens } from "./token-details";
+import { createUpdateController } from "./update-controller";
 import type { NotchLayout, ProviderId, TokenCounts, TokenPeriod } from "./types";
 
 const PROVIDER_ARB: fc.Arbitrary<ProviderId> = fc.constantFrom("claude", "codex", "grok", "agy");
@@ -516,5 +518,119 @@ describe("bug-fix property tests: model segments & token cache shares", () => {
         },
       ),
     );
+  });
+});
+
+describe("implicit invariants regressions", () => {
+  it("formatPct, formatTokenPercent, and opacity helpers never emit NaN or Infinity", () => {
+    expect(formatPct(Number.POSITIVE_INFINITY)).toBe("—");
+    expect(formatPct(-5, false, true)).toBe("—");
+    expect(formatTokenPercent(Number.NaN)).toBe("—");
+    expect(formatTokenPercent(Number.POSITIVE_INFINITY)).toBe("—");
+    expect(Number.isFinite(opacityToPct(Number.NaN))).toBe(true);
+    const vars = new Map<string, string>();
+    const el = { style: { setProperty: (k: string, v: string) => vars.set(k, v) } } as unknown as HTMLElement;
+    applyPanelOpacity(el, Number.NaN);
+    expect(vars.get("--panel-opacity")).not.toBe("NaN");
+  });
+
+  it("createLiquidLoop does not call release after paint following rapid toggle", async () => {
+    let resolveRelease!: () => void;
+    let releaseCalls = 0;
+    let paintCalls = 0;
+    let rafCb: ((t: number) => void) | null = null;
+    const loop = createLiquidLoop({
+      interval: () => 16,
+      request: cb => { rafCb = cb; return 1; },
+      cancel: () => { rafCb = null; },
+      capture: async () => ({ ok: true }),
+      paint: () => { paintCalls++; },
+      dispose: () => {},
+      release: async () => {
+        releaseCalls++;
+        if (releaseCalls === 1) await new Promise<void>(r => { resolveRelease = r; });
+      },
+      fail: () => {},
+    });
+    loop.setEnabled(true);
+    loop.setEnabled(false);
+    loop.setEnabled(true);
+    loop.setEnabled(false);
+    resolveRelease();
+    await new Promise(r => setTimeout(r, 10));
+    expect(releaseCalls).toBe(2);
+    loop.setEnabled(true);
+    (rafCb as ((t: number) => void) | null)?.(100);
+    await new Promise(r => setTimeout(r, 10));
+    expect(paintCalls).toBe(1);
+    expect(releaseCalls).toBe(2);
+    loop.destroy();
+  });
+
+  it("createNotchDrag cleans up sessionId on setPointerCapture throw and finish failure", async () => {
+    const failed = vi.fn();
+    const finishSpy = vi.fn().mockRejectedValueOnce(new Error("finish failed"));
+    const drag = createNotchDrag({
+      begin: async () => {},
+      finish: finishSpy,
+      onStart: () => {},
+      onState: () => {},
+      onNotice: () => {},
+      fail: failed,
+    });
+    const throwingCapture = {
+      setPointerCapture: () => { throw new Error("NotFoundError"); },
+      hasPointerCapture: () => false,
+      releasePointerCapture: () => {},
+    };
+    expect(drag.start({ id: 1, x: 0, y: 0, capture: throwingCapture })).toBe(false);
+    expect(drag.sessionId).toBeNull();
+
+    const okCapture = {
+      setPointerCapture: () => {},
+      hasPointerCapture: () => false,
+      releasePointerCapture: () => {},
+    };
+    expect(drag.start({ id: 2, x: 0, y: 0, capture: okCapture })).toBe(true);
+    drag.end(2, false, true);
+    await drag.settled();
+    expect(drag.sessionId).toBeNull();
+    expect(failed).toHaveBeenCalled();
+  });
+
+  it("createNotchSurface sync invalidates stale in-flight responses", async () => {
+    let resolveSend!: (l: NotchLayout) => void;
+    const painted: NotchLayout[] = [];
+    const surface = createNotchSurface({
+      send: () => new Promise<NotchLayout>(r => { resolveSend = r; }),
+      paint: l => painted.push(l),
+      fail: () => {},
+    });
+    surface.request({ expanded: true, height: 200, target: null, providers: ["claude"] });
+    await Promise.resolve();
+    surface.sync();
+    resolveSend({} as NotchLayout);
+    await surface.settled();
+    expect(painted).toHaveLength(0);
+  });
+
+  it("createUpdateController clamps negative progress and preserves ready on stray not-available", async () => {
+    const listeners = new Map<string, (ev: { payload: unknown }) => void>();
+    const ctrl = createUpdateController({
+      check: async () => false,
+      listen: async (ev, h) => { listeners.set(ev, h as (ev: { payload: unknown }) => void); return () => {}; },
+      schedule: () => () => {},
+      reportError: () => {},
+    });
+    let latest: { phase: string; hint: string } = { phase: "", hint: "" };
+    ctrl.subscribe(s => { latest = { phase: s.phase, hint: s.hint }; });
+    await Promise.resolve();
+    listeners.get("update-download-progress")?.({ payload: { version: "1.0.0", chunk_len: 0, content_length: 100, received: -10 } });
+    expect(latest.hint).toBe("0% 다운로드");
+    listeners.get("update-ready")?.({ payload: { current_version: "0.9.0", version: "1.0.0" } });
+    expect(latest.phase).toBe("ready");
+    listeners.get("update-not-available")?.({ payload: undefined });
+    expect(latest.phase).toBe("ready");
+    ctrl.destroy();
   });
 });

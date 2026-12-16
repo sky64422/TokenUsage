@@ -170,8 +170,12 @@ impl Default for AppSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PersistedState {
     pub settings: AppSettings,
-    #[serde(default)]
+    #[serde(default = "default_version")]
     pub version: u32,
+}
+
+fn default_version() -> u32 {
+    1
 }
 
 impl Default for PersistedState {

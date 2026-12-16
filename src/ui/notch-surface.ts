@@ -38,6 +38,7 @@ export function createNotchSurface(handlers: {
         handlers.fail(error);
       });
     },
+    sync() { revision++; },
     settled: () => chain,
     destroy() { disposed = true; },
   };

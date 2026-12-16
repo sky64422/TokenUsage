@@ -11,8 +11,9 @@ pub fn percent_window(
     resets_at: Option<String>,
 ) -> UsageWindow {
     let label = label.into();
-    let over = raw_pct.is_some_and(|v| v > 100.0);
-    let used_percent = raw_pct.map(|v| v.clamp(0.0, 100.0));
+    let finite_pct = raw_pct.filter(|v| v.is_finite());
+    let over = finite_pct.is_some_and(|v| v > 100.0);
+    let used_percent = finite_pct.map(|v| v.clamp(0.0, 100.0));
     UsageWindow {
         group: None,
         kind,
@@ -38,7 +39,7 @@ pub fn parse_timestamp_value(v: &Value, accept_ms: bool, accept_any_str: bool) -
     }
     let s = v.as_str().filter(|s| !s.is_empty())?;
     if let Ok(n) = s.parse::<i64>() {
-        return Utc.timestamp_opt(n, 0).single().map(|d| d.to_rfc3339());
+        return to_rfc(n);
     }
     (accept_any_str || DateTime::parse_from_rfc3339(s).is_ok()).then(|| s.to_string())
 }
@@ -49,8 +50,11 @@ pub fn finish_snapshot(
     message: Option<String>,
     now: DateTime<Utc>,
 ) -> ProviderSnapshot {
-    let primary_used_percent = windows.iter().find_map(|w| w.used_percent);
-    let primary_resets_at = windows.iter().find_map(|w| w.resets_at.clone());
+    let primary = windows.iter().find(|w| w.used_percent.is_some());
+    let primary_used_percent = primary.and_then(|w| w.used_percent);
+    let primary_resets_at = primary
+        .map(|w| w.resets_at.clone())
+        .unwrap_or_else(|| windows.iter().find_map(|w| w.resets_at.clone()));
     let status = if windows.is_empty() { SnapshotStatus::Degraded } else { SnapshotStatus::Ok };
     ProviderSnapshot {
         token_usage: None,

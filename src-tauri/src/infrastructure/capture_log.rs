@@ -1,6 +1,10 @@
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Mutex;
+
+const MAX_FIELD_CHARS: usize = 2048;
+static LOG_LOCK: Mutex<()> = Mutex::new(());
 
 fn log_file_path() -> Option<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA")?;
@@ -17,7 +21,10 @@ pub fn log_event(tag: &str, message: &str) {
         return;
     }
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f");
-    let line = format!("[{now}] [{tag}] {message}\n");
+    let tag: String = tag.chars().take(64).collect();
+    let msg: String = message.chars().take(MAX_FIELD_CHARS).collect();
+    let line = format!("[{now}] [{tag}] {msg}\n");
+    let _guard = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(path) = log_file_path() {
         if let Ok(meta) = std::fs::metadata(&path) {
             if meta.len() > 2 * 1024 * 1024 {

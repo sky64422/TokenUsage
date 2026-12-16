@@ -84,7 +84,7 @@ export function levelClass(pct: number | null | undefined, over = false, idle = 
 }
 
 export function formatPct(pct: number | null | undefined, over = false, idle = false): string {
-  if (pct == null || Number.isNaN(pct) || (idle && pct === 0)) return "—";
+  if (pct == null || !Number.isFinite(pct) || (idle && pct <= 0)) return "—";
   if (pct > 100) return `${Math.round(pct)}%`;
   return over ? "100%" : `${Math.round(clampPct(pct) ?? 0)}%`;
 }
@@ -97,7 +97,7 @@ export function formatWindowLabel(labelOrKind: string | null | undefined): strin
 }
 
 export const formatTokenPercent = (value: number | null): string =>
-  value === null ? "—" : `${value.toFixed(1).replace(/\.0$/, "")}%`;
+  value === null || !Number.isFinite(value) ? "—" : `${value.toFixed(1).replace(/\.0$/, "")}%`;
 
 const titleWord = (word: string) =>
   !word ? "" : /^8b$/i.test(word) ? "8B" : `${word[0].toUpperCase()}${word.slice(1).toLowerCase()}`;

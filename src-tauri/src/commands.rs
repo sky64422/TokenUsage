@@ -34,8 +34,15 @@ pub fn set_notch_placement(
     state: State<'_, AppHandleState>,
     placement: crate::domain::notch::NotchPlacement,
 ) -> Result<crate::domain::notch::NotchLayout, String> {
+    let prev = state.core.get_state().settings.notch;
     state.core.set_notch_placement(placement)?;
-    crate::infrastructure::notch_window::apply(&app, None)
+    match crate::infrastructure::notch_window::apply(&app, None) {
+        Ok(layout) => Ok(layout),
+        Err(e) => {
+            let _ = state.core.set_notch_placement(prev);
+            Err(e)
+        }
+    }
 }
 
 #[tauri::command]
@@ -122,8 +129,8 @@ pub fn set_autostart(
     state: State<'_, AppHandleState>,
     enabled: bool,
 ) -> Result<(), String> {
-    state.core.set_autostart(enabled)?;
-    sync_os_autostart(&app, enabled)
+    sync_os_autostart(&app, enabled)?;
+    state.core.set_autostart(enabled)
 }
 
 #[tauri::command]

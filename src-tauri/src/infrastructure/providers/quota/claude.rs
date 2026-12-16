@@ -18,7 +18,8 @@ pub fn fetch() -> Result<ProviderSnapshot, String> {
             .unwrap_or_else(|| claude_creds::DEFAULT_CLIENT_ID.into());
         match claude_fetch::refresh_access_token(&client_id, &rt) {
             Ok(tok) => {
-                let exp_ms = Utc::now().timestamp_millis() + tok.expires_in.max(60) * 1000;
+                let secs = tok.expires_in.clamp(60, 365 * 86_400);
+                let exp_ms = Utc::now().timestamp_millis().saturating_add(secs.saturating_mul(1000));
                 let _ = claude_creds::write_refreshed(&creds.path, &tok.access_token, tok.refresh_token.as_deref().or(Some(rt.as_str())), exp_ms);
                 creds.access_token = tok.access_token;
                 if let Some(r) = tok.refresh_token { creds.refresh_token = Some(r); }

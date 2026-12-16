@@ -47,7 +47,7 @@ impl Default for Cache {
 static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
 
 pub fn fetch() -> Result<ProviderSnapshot, String> {
-    if std::env::var("TOKENUSAGE_SKIP_DIRECT_QUOTA").as_deref() == Ok("1") {
+    if super::http::skip_direct_quota() {
         return Err("Direct quota disabled for preview".into());
     }
     let cache = CACHE.get_or_init(Default::default);
@@ -56,8 +56,9 @@ pub fn fetch() -> Result<ProviderSnapshot, String> {
     if !state.pending && state.completed.is_none_or(|at| at.elapsed() >= ttl) {
         state.pending = true;
         std::thread::spawn(move || {
-            let result = read_snapshot();
-            let mut state = cache.lock().expect("Antigravity cache lock poisoned");
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read_snapshot))
+                .unwrap_or_else(|_| Err("Antigravity quota worker panicked".into()));
+            let mut state = cache.lock().unwrap_or_else(|p| p.into_inner());
             state.pending = false;
             state.completed = Some(Instant::now());
             match result {
@@ -117,6 +118,9 @@ fn parse_reset_time(raw: &str) -> Result<Option<chrono::DateTime<Utc>>, String> 
         _ => None,
     };
     let trimmed = raw.trim();
+    if trimmed.is_empty() || matches!(trimmed, "-" | "--" | "N/A" | "n/a") {
+        return Ok(None);
+    }
     if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
         if let Some(res) = check_epoch(dt.with_timezone(&Utc)) {
             return res;
@@ -239,5 +243,8 @@ mod tests {
         let local_epoch = chrono::DateTime::from_timestamp(0, 0).unwrap().with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string();
         let pipe = parse_quota(&format!("Gemini Models\tWeekly Limit Remaining\t90%\t2026-12-13T05:14:12Z\nGemini Models\tFive Hour Limit Remaining\t65%\t2026-12-06T10:14:12Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t{local_epoch} LOC\n")).unwrap();
         assert_eq!((pipe.len(), pipe[0].used_percent, pipe[2].resets_at.as_deref(), pipe[3].resets_at.as_deref()), (4, Some(35.), None, None));
+
+        let blank_reset = parse_quota("Gemini Models\tWeekly Limit Remaining\t97%\t2026-12-23T14:52:54Z\nGemini Models\tFive Hour Limit Remaining\t91%\t2026-12-16T19:52:54Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t-\n").unwrap();
+        assert_eq!((blank_reset.len(), blank_reset[0].used_percent, blank_reset[1].used_percent, blank_reset[2].resets_at.as_deref(), blank_reset[3].resets_at.as_deref()), (4, Some(9.), Some(3.), None, None));
     }
 }

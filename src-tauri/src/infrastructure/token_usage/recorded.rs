@@ -66,7 +66,10 @@ fn agy(line: &[u8], scope: &str, owner: &str, ledger: &mut TokenLedger, now: Dat
     let key = format!("{}:{}", identifier(scope)?, rec.step_index.ok_or(())?);
     if rec.model.is_some() && rec.model_name.is_some() && rec.model.as_deref() != rec.model_name.as_deref() { return Err(()); }
     let m = model(rec.model.or(rec.model_name).map(Cow::into_owned))?;
-    let counts = valid_counts(TokenCounts { input: checked_sum(&[rec.input_tokens, rec.cache_read_tokens])?, cache_read: rec.cache_read_tokens, output: rec.output_tokens, ..Default::default() })?;
+    let counts = valid_counts(TokenCounts {
+        input: checked_sum(&[rec.input_tokens, Some(rec.cache_read_tokens.unwrap_or(0))])?,
+        cache_read: rec.cache_read_tokens, output: rec.output_tokens, ..Default::default()
+    })?;
     ledger.replace_event(owner, &key, at, vec![(m, counts)]);
     Ok(())
 }
@@ -101,7 +104,7 @@ fn claude(line: &[u8], owner: &str, ledger: &mut TokenLedger, now: DateTime<Loca
     let response = identifier(msg.id.as_deref().or(rec.request.as_deref()).ok_or(())?)?;
     let u = msg.usage.ok_or(())?;
     let counts = valid_counts(TokenCounts {
-        input: checked_sum(&[u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens])?,
+        input: checked_sum(&[u.input_tokens, Some(u.cache_read_input_tokens.unwrap_or(0)), Some(u.cache_creation_input_tokens.unwrap_or(0))])?,
         cache_read: u.cache_read_input_tokens, cache_write: u.cache_creation_input_tokens, output: u.output_tokens, reasoning: None,
     })?;
     ledger.upsert(owner, &format!("{session}:{response}"), at, model(msg.model.map(Cow::into_owned))?, counts);

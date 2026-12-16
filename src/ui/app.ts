@@ -50,7 +50,7 @@ export async function mountApp(root: HTMLElement): Promise<void> {
       if (event.active) closeDelay.cancel();
       if (event.finished) {
         if (event.active) interaction = beforeDrag.settings || beforeDrag.pinned ? beforeDrag : initialNotchState();
-        if (event.error) { fail(event.error); interaction = { ...interaction, settings: true }; }
+        if (event.error) { fail(event.error); interaction = reduceNotchState(interaction, { type: "settings" }); }
       }
       render();
     },
@@ -88,6 +88,7 @@ export async function mountApp(root: HTMLElement): Promise<void> {
   applyAppearanceClasses(persisted.settings);
   applyPanelOpacity(shell, persisted.settings.opacity);
 
+  let opacityChain: Promise<void> = Promise.resolve();
   const settings = mountSettingsPanel(q(".settings-root"), persisted.settings, {
     onTheme: async theme => { await invoke("set_theme", { theme }); persisted.settings.theme = theme; applyAppearanceClasses(persisted.settings); },
     onAutostart: async v => { await invoke("set_autostart", { enabled: v }); persisted.settings.autostart = v; },
@@ -102,15 +103,19 @@ export async function mountApp(root: HTMLElement): Promise<void> {
       applyPanelOpacity(shell, opacity);
       if (Math.abs(persisted.settings.opacity - opacity) < 1e-6) return;
       persisted.settings.opacity = opacity;
-      void invoke("set_opacity", { opacity }).catch(err => console.error("Opacity save failed", err));
+      opacityChain = opacityChain
+        .then(() => invoke("set_opacity", { opacity }))
+        .then(() => undefined, err => console.error("Opacity save failed", err));
     },
     onProviderEnabled: async (provider, isEnabled) => {
+      const prevEnabled = persisted.settings[provider].enabled;
       try {
         persisted.settings[provider].enabled = isEnabled;
         snaps = await invoke("set_provider_enabled", { provider, enabled: isEnabled });
         persisted = await invoke("get_state");
         refreshView();
       } catch (e) {
+        persisted.settings[provider].enabled = prevEnabled;
         persisted = await invoke<PersistedState>("get_state").catch(() => persisted);
         refreshView();
         throw e;
@@ -132,7 +137,13 @@ export async function mountApp(root: HTMLElement): Promise<void> {
   function paintLayout(next: NotchLayout) {
     const d = next.detail;
     const key = `${next.edge}:${next.scale}:${next.notch.x},${next.notch.y},${next.notch.width},${next.notch.height}:${next.window.x},${next.window.y},${next.window.width},${next.window.height}:${d ? `${d.x},${d.y},${d.width},${d.height}` : "none"}`;
-    if (key === lastLayoutKey) return;
+    if (key === lastLayoutKey) {
+      if (d) {
+        const expectedHeight = `${d.height / next.scale}px`;
+        if (detail.style.height !== expectedHeight) position(detail, d, next);
+      }
+      return;
+    }
     lastLayoutKey = key;
     layout = next;
     notch.layout(next);
@@ -188,7 +199,7 @@ export async function mountApp(root: HTMLElement): Promise<void> {
     const snap = snaps.find(s => s.provider_id === interaction.provider);
     const act = latestActivities.find(a => a.provider_id === interaction.provider)?.state;
     const key = snap
-      ? `${JSON.stringify([(({ as_of: _a, token_usage: _t, ...rest }) => rest)(snap), snap.token_usage ? (({ as_of: _t, ...tu }) => tu)(snap.token_usage) : null])}:${act}`
+      ? `${JSON.stringify([(({ as_of: _a, token_usage: _t, ...rest }) => rest)(snap), snap.token_usage ? { day: snap.token_usage.as_of.slice(0, 10), ...(({ as_of: _t, ...tu }) => tu)(snap.token_usage) } : null])}:${act}`
       : `none:${act}`;
     if (key === lastQuota) return false;
     providers.setSnapshots(snap ? [snap] : []);
@@ -200,6 +211,7 @@ export async function mountApp(root: HTMLElement): Promise<void> {
     notch.select(interaction.settings || drag.dragging || interaction.update ? null : interaction.provider, interaction.pinned);
     detail.hidden = drag.dragging || (!interaction.settings && !interaction.provider && !interaction.update);
     settingsArea.hidden = !interaction.settings;
+    if (interaction.settings) settings.show(); else settings.hide();
     detail.classList.toggle("is-settings", interaction.settings);
     quota.hidden = interaction.settings || Boolean(interaction.update);
     updateArea.hidden = !interaction.update;
@@ -243,14 +255,15 @@ export async function mountApp(root: HTMLElement): Promise<void> {
   }, eventOptions);
   detail.addEventListener("contextmenu", e => e.preventDefault(), eventOptions);
 
+  let gotReveal = false, gotActivity = false, gotSnapshots = false;
   unlisteners.push(
     await listen("liquid-backdrop-changed", () => liquidGlass.refresh()),
     await listen<boolean>("widget-visibility", ({ payload }) => liquidGlass.setVisible(payload)),
     await listen<DragNotice>("notch-drag", ({ payload }) => drag.notice(payload)),
-    await listen<NotchLayout>("notch-layout", ev => paintLayout(ev.payload)),
-    await listen<boolean>("notch-reveal", ev => notch.reveal(ev.payload)),
-    await listen<ProviderActivity[]>("provider-activity", ev => updateActivities(ev.payload)),
-    await listen<ProviderSnapshot[]>("snapshots-updated", ev => { snaps = ev.payload; refreshSnapshots(); }),
+    await listen<NotchLayout>("notch-layout", ev => { surface.sync(); paintLayout(ev.payload); }),
+    await listen<boolean>("notch-reveal", ev => { gotReveal = true; notch.reveal(ev.payload); }),
+    await listen<ProviderActivity[]>("provider-activity", ev => { gotActivity = true; updateActivities(ev.payload); }),
+    await listen<ProviderSnapshot[]>("snapshots-updated", ev => { gotSnapshots = true; snaps = ev.payload; refreshSnapshots(); }),
     await listen<UpdateInfo>("update-ready", ev => onUpdateReady(ev.payload)),
     await win.onFocusChanged(({ payload }) => {
       logCaptureEvent("FOCUS", `onFocusChanged payload=${payload}`);
@@ -259,9 +272,12 @@ export async function mountApp(root: HTMLElement): Promise<void> {
     }),
   );
 
-  snaps = await invoke("get_snapshots");
-  notch.reveal(await invoke<boolean>("get_notch_reveal"));
-  updateActivities(await invoke<ProviderActivity[]>("get_provider_activity"));
+  const initialSnaps = await invoke<ProviderSnapshot[]>("get_snapshots");
+  if (!gotSnapshots) snaps = initialSnaps;
+  const initialReveal = await invoke<boolean>("get_notch_reveal");
+  if (!gotReveal) notch.reveal(initialReveal);
+  const initialActivity = await invoke<ProviderActivity[]>("get_provider_activity");
+  if (!gotActivity) updateActivities(initialActivity);
   refreshView();
   await surface.settled();
   await win.show();
@@ -275,7 +291,7 @@ export async function mountApp(root: HTMLElement): Promise<void> {
   observer.observe(body);
   window.addEventListener("beforeunload", () => {
     observer.disconnect(); closeDelay.cancel(); events.abort();
-    surface.destroy(); drag.destroy(); updateCard.destroy(); liquidGlass.destroy(); settings.destroy();
+    surface.destroy(); drag.destroy(); updateCard.destroy(); liquidGlass.destroy(); settings.destroy(); providers.destroy();
     for (const unlisten of unlisteners) unlisten();
   }, { once: true });
 }

@@ -29,7 +29,7 @@ pub fn fetch() -> Result<ProviderSnapshot, String> {
 
 fn is_auth_error(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
-    lower.contains("auth rejected") || lower.contains("401") || lower.contains("403")
+    lower.contains("auth rejected") || lower.contains("http 401") || lower.contains("http 403")
 }
 
 fn refresh_creds(creds: &mut CodexCredentials) -> Result<(), String> {
@@ -100,7 +100,9 @@ fn window_from_rate(w: Option<&RateWindow>, fallback: &str) -> Option<UsageWindo
         .or_else(|| {
             w.reset_after_seconds
                 .filter(|&s| s >= 0)
-                .map(|s| (Utc::now() + Duration::seconds(s)).to_rfc3339())
+                .and_then(Duration::try_seconds)
+                .and_then(|d| Utc::now().checked_add_signed(d))
+                .map(|t| t.to_rfc3339())
         });
     Some(snapshot::percent_window(kind, label, Some(pct), resets_at))
 }

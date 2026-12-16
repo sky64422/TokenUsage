@@ -47,6 +47,7 @@ export function mountSettingsPanel(
 ) {
   let visible = false;
   const versionStr = appVersion ? `v${appVersion.replace(/^v/i, "")}` : "v0.0.0";
+  const safeVersion = versionStr.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]!));
   const initialPct = opacityToPct(settings.opacity);
 
   root.innerHTML = `<div class="settings" id="settings-sheet">
@@ -99,7 +100,7 @@ export function mountSettingsPanel(
                 <svg class="update-icon update-icon-check" width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 <svg class="update-icon update-icon-restart" width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2.5v7m0 0l-3-3m3 3l3-3M3.5 13.5h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </span><span class="sr-only update-label">${UPDATE_CHECK}</span></button>
-            <span class="settings-version-badge" title="${versionStr}">${versionStr}</span>
+            <span class="settings-version-badge" title="${safeVersion}">${safeVersion}</span>
           </div></div></div></div>
         <div class="settings-action-row is-footer">
           <button type="button" class="settings-pill-action" id="btn-diag" title="문제 해결을 위한 진단 로그 복사" aria-label="진단 로그 복사">
@@ -163,7 +164,7 @@ export function mountSettingsPanel(
   const opacityVal = q("#opacity-val"), opacityMeter = q(".opacity-meter");
   const opacityTicks = [...opacityMeter.querySelectorAll<HTMLElement>(".opacity-tick")];
   let lastOpacitySnapped = -1;
-  const paintOpacity = (pct: number) => {
+  const paintOpacity = (pct: number, notify = true) => {
     const snapped = snapOpacityPct(pct);
     if (snapped === lastOpacitySnapped) return;
     lastOpacitySnapped = snapped;
@@ -176,9 +177,9 @@ export function mountSettingsPanel(
       tick.classList.toggle("is-on", i < step);
       tick.classList.toggle("is-current", i === step - 1 && step > 0);
     });
-    handlers.onOpacityChange(pctToOpacity(snapped));
+    if (notify) handlers.onOpacityChange(pctToOpacity(snapped));
   };
-  paintOpacity(initialPct);
+  paintOpacity(initialPct, false);
   const onOpacity = () => paintOpacity(Number(opacityRange.value));
   opacityRange.addEventListener("input", onOpacity);
   opacityRange.addEventListener("change", onOpacity);

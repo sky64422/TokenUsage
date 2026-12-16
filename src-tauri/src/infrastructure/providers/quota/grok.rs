@@ -54,7 +54,8 @@ pub fn fetch() -> Result<ProviderSnapshot, String> {
         let mut refreshed = false;
         if let (Some(rt), Some(cid)) = (creds.refresh_token.clone(), creds.oidc_client_id.clone()) {
             if let Ok(tok) = grok_fetch::refresh_access_token(&creds.oidc_issuer, &cid, &rt) {
-                let exp = Utc::now() + Duration::seconds(tok.expires_in.max(60));
+                let secs = tok.expires_in.clamp(60, 365 * 86_400);
+                let exp = Utc::now() + Duration::seconds(secs);
                 let _ = grok_creds::write_refreshed(&creds.path, &creds.storage_key, &tok.access_token, tok.refresh_token.as_deref().or(Some(rt.as_str())), exp);
                 creds.access_token = tok.access_token;
                 if let Some(r) = tok.refresh_token { creds.refresh_token = Some(r); }
@@ -67,6 +68,7 @@ pub fn fetch() -> Result<ProviderSnapshot, String> {
                 if renew_via_cli(&cli, &creds.path).is_ok() {
                     if let Ok(fresh) = grok_creds::load_from_dir(creds.path.parent().unwrap_or(&creds.path)) {
                         if !grok_creds::needs_refresh(&fresh, Duration::zero()) {
+                            grok_fetch::clear_cache();
                             creds = fresh;
                             refreshed = true;
                         }
@@ -94,7 +96,13 @@ pub fn parse_billing_json(raw: &str) -> Result<ProviderSnapshot, String> {
         // productUsage (GrokBuild / GrokChat) is intentionally ignored; period alone cannot claim 0%.
         if pct.is_some() || cfg.current_period.is_some() || cfg.billing_period_end.is_some() {
             let (kind, label) = classify_period(cfg.current_period.as_ref());
-            let resets_at = cfg.current_period.as_ref().and_then(|p| p.end.clone()).or_else(|| cfg.billing_period_end.clone());
+            let resets_at = cfg
+                .current_period
+                .as_ref()
+                .and_then(|p| p.end.as_deref())
+                .filter(|s| !s.is_empty())
+                .or_else(|| cfg.billing_period_end.as_deref().filter(|s| !s.is_empty()))
+                .map(str::to_string);
             windows.push(snapshot::percent_window(kind, label, pct, resets_at));
         }
     }

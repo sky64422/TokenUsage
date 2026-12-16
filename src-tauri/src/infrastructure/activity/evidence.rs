@@ -51,6 +51,9 @@ impl Evidence {
         for line in bytes.split_inclusive(|b| *b == b'\n').filter(|l| l.ends_with(b"\n")) {
             let Ok(rec) = serde_json::from_slice::<Record>(line) else { continue };
             let Some(ts) = rec.timestamp.or(rec.ts) else { continue };
+            if ts > chrono::Utc::now() + chrono::Duration::minutes(5) {
+                continue;
+            }
             if self.last.is_some_and(|last| ts < last) {
                 continue;
             }

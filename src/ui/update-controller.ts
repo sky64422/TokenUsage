@@ -33,20 +33,30 @@ export function createUpdateController(deps: UpdateDependencies) {
       .catch(err => deps.reportError(`${event} subscription failed`, err));
   };
 
+  const clearFeedback = () => { cancelFeedback?.(); cancelFeedback = undefined; };
   on<UpdateInfo>("update-available", p => {
-    if (p?.version) update({ phase: "downloading", error: "", version: p.version, busy: false, hint: UPDATE_DOWNLOADING });
+    if (p?.version) { clearFeedback(); update({ phase: "downloading", error: "", version: p.version, busy: false, hint: UPDATE_DOWNLOADING }); }
   });
   on<DownloadProgress>("update-download-progress", p => {
     if (!p?.version || state.phase === "ready") return;
-    const hint = p.content_length && p.content_length > 0
-      ? `${Math.min(MAX_DOWNLOAD_PROGRESS, Math.round((p.received / p.content_length) * 100))}% 다운로드` : UPDATE_DOWNLOADING;
+    const pct = p.content_length && p.content_length > 0 && Number.isFinite(p.received)
+      ? Math.max(0, Math.min(MAX_DOWNLOAD_PROGRESS, Math.round((p.received / p.content_length) * 100)))
+      : null;
+    const hint = pct !== null ? `${pct}% 다운로드` : UPDATE_DOWNLOADING;
     update({ phase: "downloading", version: p.version, busy: false, hint });
   });
   on<UpdateInfo>("update-ready", p => {
-    if (p?.version) update({ phase: "ready", error: "", version: p.version, busy: false, hint: UPDATE_READY });
+    if (p?.version) { clearFeedback(); update({ phase: "ready", error: "", version: p.version, busy: false, hint: UPDATE_READY }); }
   });
-  on<unknown>("update-not-available", () => update({ phase: "idle", version: null, busy: false, checked: true, error: "", hint: UPDATE_CURRENT }));
-  on<unknown>("update-failed", p => update({ busy: false, phase: state.phase === "ready" ? "ready" : "idle", error: typeof p === "string" ? p : UPDATE_FAILED }));
+  on<unknown>("update-not-available", () => {
+    clearFeedback();
+    if (state.phase === "ready") return;
+    update({ phase: "idle", version: null, busy: false, checked: true, error: "", hint: UPDATE_CURRENT });
+  });
+  on<unknown>("update-failed", p => {
+    clearFeedback();
+    update({ busy: false, phase: state.phase === "ready" ? "ready" : "idle", error: typeof p === "string" ? p : UPDATE_FAILED });
+  });
 
   async function action(): Promise<void> {
     if (disposed || actionPending) return;

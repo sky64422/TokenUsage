@@ -33,7 +33,8 @@ pub fn wsl_homes() -> Vec<PathBuf> {
     {
         use std::sync::{Mutex, OnceLock};
         use std::time::{Duration, Instant};
-        static CACHE: OnceLock<Mutex<Option<(Instant, Vec<PathBuf>)>>> = OnceLock::new();
+        type WslHomeCache = Option<(Instant, Vec<PathBuf>)>;
+        static CACHE: OnceLock<Mutex<WslHomeCache>> = OnceLock::new();
         let cache = CACHE.get_or_init(|| Mutex::new(None));
         let Ok(mut guard) = cache.lock() else { return Vec::new() };
         if let Some((at, homes)) = guard.as_ref() {

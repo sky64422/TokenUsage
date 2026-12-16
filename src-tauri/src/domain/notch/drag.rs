@@ -38,7 +38,11 @@ impl NotchDrag {
             start: (x, y),
             previous: (x, y),
             start_scale: layout.scale * layout.metrics.content_scale,
-            grab_ratio: ((along - origin) / len).clamp(0., 1.),
+            grab_ratio: if len > 0. && along.is_finite() && origin.is_finite() {
+                ((along - origin) / len).clamp(0., 1.)
+            } else {
+                0.5
+            },
             count,
         }
     }
@@ -58,7 +62,7 @@ impl NotchDrag {
         let mut target = current;
         let mut edge = self.placement.edge;
         if let Some(other) = monitors.iter().find(|m| {
-            m.name != current.name && m.bounds.contains(x, y) && entered_monitor(current, m, x, y)
+            !std::ptr::eq(*m, current) && m.bounds.contains(x, y) && entered_monitor(current, m, x, y)
         }) {
             if let Some(candidate) = self
                 .closest_edge(other, x, y)
@@ -83,7 +87,8 @@ impl NotchDrag {
             offset: 0.,
         };
         let l = calculate_layout(target, &next, self.count, false, 100.)?;
-        let (pointer, origin, span, len) = if edge.vertical() {
+        next.edge = l.edge;
+        let (pointer, origin, span, len) = if l.edge.vertical() {
             (y, target.work.y, target.work.height, l.notch.height)
         } else {
             (x, target.work.x, target.work.width, l.notch.width)
@@ -146,6 +151,9 @@ impl NotchDrag {
     }
 }
 fn edge_distance(m: &MonitorArea, edge: NotchEdge, x: f64, y: f64) -> f64 {
+    if !m.scale.is_finite() || m.scale <= 0. {
+        return f64::INFINITY;
+    }
     let b = m.bounds;
     (match edge {
         NotchEdge::Left => x - b.x,

@@ -16,9 +16,7 @@ fn notifier() -> Arc<Notify> {
 }
 
 pub fn notify_refresh() {
-    if let Some(notify) = REFRESH_NOTIFIER.get() {
-        notify.notify_one();
-    }
+    notifier().notify_one();
 }
 
 pub async fn refresh_and_emit(app: &AppHandle, core: Arc<AppCore>) {

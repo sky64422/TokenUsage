@@ -70,7 +70,7 @@ export function createLiquidLoop<T>(io: {
     cancelScheduled(); releasePending = true;
     if (!busy) {
       busy = true;
-      void release().finally(() => { busy = false; schedule(); });
+      void (async () => { while (releasePending) await release(); })().finally(() => { busy = false; schedule(); });
     }
   }
   return {

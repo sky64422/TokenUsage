@@ -104,9 +104,14 @@ pub async fn prepare_update(app: &AppHandle) -> Result<Option<UpdateInfo>, Strin
         return Err("update download already in progress".into());
     }
 
-    let result = prepare_update_inner(app, &pending).await;
-    pending.downloading.store(false, Ordering::SeqCst);
-    result
+    struct DownloadingGuard<'a>(&'a AtomicBool);
+    impl Drop for DownloadingGuard<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = DownloadingGuard(&pending.downloading);
+    prepare_update_inner(app, &pending).await
 }
 
 async fn prepare_update_inner(
@@ -207,7 +212,7 @@ pub fn install_pending_update(app: &AppHandle) -> Result<bool, String> {
 }
 
 pub async fn check_and_install_update(app: &AppHandle) -> Result<bool, String> {
-    if let Ok(true) = try_install_if_ready(app) {
+    if try_install_if_ready(app)? {
         return Ok(true);
     }
 

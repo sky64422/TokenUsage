@@ -40,6 +40,7 @@ struct CoreInner {
     app_data_dir: PathBuf,
     snapshots: HashMap<ProviderId, ProviderSnapshot>,
     diag: VecDeque<String>,
+    settings_rev: u64,
 }
 
 impl AppCore {
@@ -52,6 +53,7 @@ impl AppCore {
                 app_data_dir,
                 snapshots: HashMap::new(),
                 diag: VecDeque::new(),
+                settings_rev: 0,
             }),
             visible: AtomicBool::new(true),
             theme: AtomicU8::new(theme),
@@ -82,12 +84,12 @@ impl AppCore {
 
     #[inline]
     pub fn theme(&self) -> AppTheme {
-        decode_theme(self.theme.load(Ordering::Relaxed))
+        decode_theme(self.theme.load(Ordering::Acquire))
     }
 
     #[inline]
     pub fn always_show_notch(&self) -> bool {
-        self.always_show_notch.load(Ordering::Relaxed)
+        self.always_show_notch.load(Ordering::Acquire)
     }
 
     #[inline]
@@ -96,10 +98,10 @@ impl AppCore {
     }
 
     pub fn refresh_all(&self) -> Vec<ProviderSnapshot> {
-        let (enabled, app_data_dir) = {
+        let (enabled, app_data_dir, rev) = {
             let guard = self.lock();
             let enabled = guard.state.settings.enabled_provider_ids();
-            (enabled, guard.app_data_dir.clone())
+            (enabled, guard.app_data_dir.clone(), guard.settings_rev)
         };
 
         let fetched: Vec<(ProviderId, Result<ProviderSnapshot, String>)> =
@@ -147,8 +149,17 @@ impl AppCore {
             snapshot.token_usage = Some(crate::infrastructure::token_usage::snapshot(*id, &snapshot.windows));
         }
         let mut guard = self.lock();
-        let count = next.len();
-        guard.snapshots = next;
+        let current_enabled = guard.state.settings.enabled_provider_ids();
+        next.retain(|id, _| current_enabled.contains(id));
+        if guard.settings_rev != rev {
+            for (id, snap) in next {
+                guard.snapshots.entry(id).or_insert(snap);
+            }
+            guard.snapshots.retain(|id, _| current_enabled.contains(id));
+        } else {
+            guard.snapshots = next;
+        }
+        let count = guard.snapshots.len();
         push_diag(
             &mut guard.diag,
             format!(
@@ -163,11 +174,8 @@ impl AppCore {
     }
 
     pub fn persist(&self) -> Result<(), String> {
-        let (dir, state) = {
-            let guard = self.lock();
-            (guard.app_data_dir.clone(), guard.state.clone())
-        };
-        save_state(&dir, &state)
+        let guard = self.lock();
+        save_state(&guard.app_data_dir, &guard.state)
     }
 
     fn mutate_settings<T>(
@@ -178,11 +186,12 @@ impl AppCore {
         let mut next = guard.state.clone();
         let out = f(&mut next.settings);
         save_state(&guard.app_data_dir, &next)?;
-        self.theme
-            .store(encode_theme(next.settings.theme), Ordering::Relaxed);
-        self.always_show_notch
-            .store(next.settings.always_show_notch, Ordering::Relaxed);
         guard.state = next;
+        guard.settings_rev = guard.settings_rev.wrapping_add(1);
+        self.theme
+            .store(encode_theme(guard.state.settings.theme), Ordering::Release);
+        self.always_show_notch
+            .store(guard.state.settings.always_show_notch, Ordering::Release);
         Ok(out)
     }
 
@@ -255,6 +264,10 @@ impl AppCore {
             next.settings.provider_config_mut(id).enabled = enabled;
             save_state(&guard.app_data_dir, &next)?;
             guard.state = next;
+            guard.settings_rev = guard.settings_rev.wrapping_add(1);
+            if !enabled {
+                guard.snapshots.remove(&id);
+            }
         }
         Ok(self.refresh_all())
     }

@@ -80,7 +80,7 @@ export function mountProviders(root: HTMLElement, onResize: () => void = () => {
     }
   }
 
-  setInterval(() => {
+  const timer = setInterval(() => {
     if (root.hidden || root.closest("[hidden]")) return;
     root.querySelectorAll<HTMLElement>("[data-resets-at]").forEach(el => {
       const resetsAt = el.dataset.resetsAt || null;
@@ -100,6 +100,7 @@ export function mountProviders(root: HTMLElement, onResize: () => void = () => {
       for (const a of acts) activities.set(a.provider_id, a.state);
       render();
     },
+    destroy() { clearInterval(timer); },
   };
 }
 
@@ -124,7 +125,7 @@ function cardHtml(s: ProviderSnapshot, isRunning: boolean): string {
       });
     }).join("")
     : emptyUsageRow(s, idle, over);
-  return `<div class="provider-card${idle ? " is-idle" : ""}" data-provider="${s.provider_id}"${isRunning ? ' data-activity="running"' : ""}>
+  return `<div class="provider-card${idle ? " is-idle" : ""}" data-provider="${escapeHtml(s.provider_id)}"${isRunning ? ' data-activity="running"' : ""}>
     ${hasGroups ? `<div class="quota-service-name">${providerMark(s.provider_id)}<span>${escapeHtml(s.display_name)}</span></div>` : ""}${rows}</div>`;
 }
 

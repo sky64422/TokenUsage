@@ -24,19 +24,23 @@ pub fn run() {
         .on_page_load(|view, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 infrastructure::liquid_glass::reset_on_load(view);
+                infrastructure::notch_window::reset_on_load(view);
             }
         })
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
             std::fs::create_dir_all(&app_data_dir).map_err(|e| e.to_string())?;
-            let persisted = match load_state(&app_data_dir) {
-                Ok(s) => s,
+            let (persisted, should_save) = match load_state(&app_data_dir) {
+                Ok(s) => (s, true),
                 Err(e) => {
                     eprintln!("load_state: {e}");
-                    default_state()
+                    let exists = infrastructure::store::state_path(&app_data_dir).exists();
+                    (default_state(), !exists)
                 }
             };
-            let _ = save_state(&app_data_dir, &persisted);
+            if should_save {
+                let _ = save_state(&app_data_dir, &persisted);
+            }
 
             let core = application::service::AppCore::new(persisted.clone(), app_data_dir);
             let handle_state = AppHandleState::new(Arc::clone(&core));

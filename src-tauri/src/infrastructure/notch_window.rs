@@ -123,6 +123,17 @@ fn frontend_layout_changed(p: &NotchLayout, n: &NotchLayout) -> bool {
         || p.monitor != n.monitor || p.window.width != n.window.width || p.window.height != n.window.height
         || p.notch.x - p.window.x != n.notch.x - n.window.x || p.notch.y - p.window.y != n.notch.y - n.window.y
         || p.notch.width != n.notch.width || p.notch.height != n.notch.height || p.detail != n.detail
+        || p.toast != n.toast
+}
+
+pub fn reset_on_load(view: &tauri::Webview) {
+    if let Some(controller) = view.try_state::<NotchController>() {
+        if let Ok(mut rt) = controller.0.lock() {
+            rt.revision = 0;
+            rt.last_drag_id = 0;
+            rt.end_drag();
+        }
+    }
 }
 
 pub fn start(app: AppHandle) {
@@ -140,7 +151,9 @@ pub fn start(app: AppHandle) {
                 let h = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     if let Ok(win) = super::window_ctl::main_window(&h) {
-                        if super::topmost::is_out_of_topmost_band(&win) { super::topmost::reassert(&win); }
+                        if win.is_visible().unwrap_or(false) && super::topmost::is_out_of_topmost_band(&win) {
+                            super::topmost::reassert(&win);
+                        }
                     }
                     let _ = apply(&h, None);
                 });

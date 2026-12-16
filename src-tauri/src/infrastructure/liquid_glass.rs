@@ -37,7 +37,10 @@ pub(crate) fn release_liquid_backdrop_sync(window: WebviewWindow) -> Result<(), 
     if let Some(state) = window.try_state::<LiquidBackdrop>() {
         let mut g = state.0.lock().map_err(|e| e.to_string())?;
         if g.in_flight > 0 { g.release_pending = true; return Ok(()); }
-        if let Some(l) = g.lease.take() { set_affinity(l.hwnd, l.original, "release_backdrop")?; }
+        if let Some(l) = g.lease.as_ref() {
+            set_affinity(l.hwnd, l.original, "release_backdrop")?;
+            g.lease = None;
+        }
         g.release_pending = false;
     }
     Ok(())
@@ -88,10 +91,15 @@ fn watch_lease(window: WebviewWindow) {
         let state = window.state::<LiquidBackdrop>();
         let mut g = state.0.lock().unwrap_or_else(|p| p.into_inner());
         if g.in_flight > 0 || g.lease.as_ref().is_some_and(|l| l.renewed.elapsed() < CAPTURE_LEASE) { continue; }
-        if let Some(l) = g.lease.take() {
-            if let Err(e) = set_affinity(l.hwnd, l.original, "lease_expired") {
-                window.state::<AppHandleState>().core.note_diag(e);
-                if live_window(l.hwnd) { continue; }
+        if let Some(l) = g.lease.as_ref() {
+            let (hwnd, original) = (l.hwnd, l.original);
+            match set_affinity(hwnd, original, "lease_expired") {
+                Ok(()) => { g.lease = None; }
+                Err(e) => {
+                    window.state::<AppHandleState>().core.note_diag(e);
+                    if live_window(hwnd) { continue; }
+                    g.lease = None;
+                }
             }
         }
         g.watching = false;
@@ -148,10 +156,13 @@ pub async fn capture_liquid_backdrop(
                 unsafe { windows::Win32::Graphics::Dwm::DwmFlush().map_err(|e| e.to_string())?; }
             }
             g.lease.as_mut().unwrap().renewed = Instant::now();
+            g.release_pending = false;
             g.in_flight += 1;
         }
         let _flight = InFlight(window.clone());
-        let bytes = backdrop.1.frame(hwnd, FrameKey { x: pos.x + x as i32, y: pos.y + y as i32, width, height, generation: gen }, surface, drag, pad, active)
+        let gx = i32::try_from(x).ok().and_then(|dx| pos.x.checked_add(dx)).ok_or("Liquid capture coordinate overflow")?;
+        let gy = i32::try_from(y).ok().and_then(|dy| pos.y.checked_add(dy)).ok_or("Liquid capture coordinate overflow")?;
+        let bytes = backdrop.1.frame(hwnd, FrameKey { x: gx, y: gy, width, height, generation: gen }, surface, drag, pad, active)
             .await.inspect_err(|e| state.core.note_diag(e.clone()))?;
         Ok(tauri::ipc::Response::new(bytes))
     }

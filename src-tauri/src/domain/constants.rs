@@ -12,7 +12,11 @@ impl OpacityPolicy {
 }
 
 pub fn clamp_opacity(v: f64) -> f64 {
-    v.clamp(OpacityPolicy::MIN, OpacityPolicy::MAX)
+    if v.is_nan() {
+        OpacityPolicy::DEFAULT
+    } else {
+        v.clamp(OpacityPolicy::MIN, OpacityPolicy::MAX)
+    }
 }
 
 #[cfg(test)]

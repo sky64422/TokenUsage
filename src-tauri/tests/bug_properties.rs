@@ -107,6 +107,22 @@ proptest! {
     }
 
     #[test]
+    fn prop_agy_absent_reset_time_sets_resets_at_none(
+        remaining in 0u32..=100,
+        absent in prop_oneof![Just(""), Just("   "), Just("\t"), Just("-"), Just("--"), Just("N/A")],
+        is_weekly in any::<bool>(),
+    ) {
+        let period = if is_weekly { "Weekly Limit Remaining" } else { "Five Hour Limit Remaining" };
+        let report = format!("Claude and GPT models\t{period}\t{remaining}%\t{absent}\n");
+        let windows = agy::parse_quota(&report).expect("absent reset time must not degrade quota");
+        prop_assert_eq!(windows.len(), 1);
+        prop_assert_eq!(windows[0].group.as_deref(), Some("Claude"));
+        prop_assert_eq!(windows[0].resets_at.as_deref(), None);
+        prop_assert_eq!(windows[0].used_percent, Some(100.0 - f64::from(remaining)));
+        prop_assert_eq!(windows[0].kind, if is_weekly { WindowKind::Weekly } else { WindowKind::Rolling5h });
+    }
+
+    #[test]
     fn prop_agy_claude_gpt_family_is_always_labeled_claude(
         remaining in 0u32..=100,
         variant in prop_oneof![
@@ -623,4 +639,78 @@ proptest! {
         prop_assert_eq!(codex_row.and_then(|r| r.counts.input), Some(d1_in));
         prop_assert_eq!(rerouted_row.and_then(|r| r.counts.input), Some(d2_in));
     }
+}
+
+#[test]
+fn implicit_invariants_rust_regressions() {
+    use token_usage_lib::domain::notch::calculate_layout_full;
+    use token_usage_lib::infrastructure::providers::quota::{codex, snapshot};
+
+    let op = clamp_opacity(f64::NAN);
+    assert!(op.is_finite() && (OpacityPolicy::MIN..=OpacityPolicy::MAX).contains(&op));
+    let dir = TempDir::new().unwrap();
+    let mut bad_state = default_state();
+    bad_state.settings.opacity = f64::NAN;
+    save_state(dir.path(), &bad_state).unwrap();
+    let loaded = load_state(dir.path()).unwrap();
+    assert!(loaded.settings.opacity.is_finite());
+
+    let broken_json = r#"{"settings":{"opacity":0.8,"autostart":false,"claude":{"enabled":false},"codex":{"enabled":false},"grok":{"enabled":false},"agy":{"enabled":false},"notch":{"edge":"right","monitor_hint":null,"offset":9.0}}}"#;
+    std::fs::write(state_path(dir.path()), broken_json).unwrap();
+    let repaired = load_state(dir.path()).unwrap();
+    assert!(!repaired.settings.enabled_provider_ids().is_empty());
+    assert!(repaired.settings.notch.validate().is_ok());
+    assert_eq!(repaired.version, 1);
+
+    let mon = MonitorArea {
+        name: "M1".into(),
+        bounds: Rect { x: 0., y: 0., width: 1920., height: 1080. },
+        work: Rect { x: 0., y: 0., width: 1920., height: 1080. },
+        scale: 1.0,
+    };
+    let top_zero = NotchPlacement { edge: NotchEdge::Top, monitor_hint: Some("M1".into()), offset: 0.0 };
+    assert!(calculate_layout_full(&mon, &top_zero, 1, true, 240., Some(f64::NAN), false).is_err());
+    let tiny_mon = MonitorArea { scale: 0.001, ..mon.clone() };
+    assert!(calculate_layout_full(&tiny_mon, &top_zero, 1, false, 240., None, false).is_err());
+
+    let layout = calculate_layout_full(&mon, &top_zero, 1, true, 240., Some(1000.), true).unwrap();
+    let d = layout.detail.unwrap();
+    assert!(d.x >= layout.window.x && d.x + d.width <= layout.window.x + layout.window.width);
+    let t = layout.toast.unwrap();
+    assert!(t.y >= layout.window.y && t.y + t.height <= layout.window.y + layout.window.height);
+
+    let mut hit_layout = layout.clone();
+    hit_layout.detail = Some(Rect { x: 1.0, y: 0.0, width: 3e-16, height: 100.0 });
+    let _ = hit_layout.hit(1.0, 50.0);
+
+    let mut a = TokenCounts { input: Some(u64::MAX / 2 + 1), output: Some(10), ..Default::default() };
+    let b = TokenCounts { input: Some(u64::MAX / 2), output: Some(10), ..Default::default() };
+    assert!(!a.add(&b));
+
+    let mut ledger = TokenLedger::default();
+    let now = Local::now();
+    let cutoff = now.date_naive() - ChronoDuration::days(10);
+    ledger.prune(cutoff);
+    ledger.upsert("f", "old", now - ChronoDuration::days(40), None, TokenCounts { input: Some(5), output: Some(5), ..Default::default() });
+    ledger.prune(cutoff);
+    assert_eq!(ledger.summarize(now, TokenUsageStatus::Ready, &[]).month.totals.total(), None);
+
+    ledger.register_lineage("A", "B");
+    ledger.register_lineage("B", "A");
+    ledger.upsert("f1", "A:1", now, None, TokenCounts { input: Some(10), output: Some(5), ..Default::default() });
+    ledger.upsert("f2", "B:1", now, None, TokenCounts { input: Some(10), output: Some(5), ..Default::default() });
+    assert_eq!(ledger.summarize(now, TokenUsageStatus::Ready, &[]).today.totals.total(), Some(15));
+
+    let wham = format!(r#"{{"rate_limit":{{"primary_window":{{"used_percent":10,"reset_after_seconds":{}}}}}}}"#, i64::MAX);
+    let parsed_codex = codex::parse_wham_usage(&wham).unwrap();
+    assert_eq!(parsed_codex.windows[0].resets_at, None);
+
+    let grok_raw = r#"{"config":{"creditUsagePercent":10,"currentPeriod":{"type":"WEEKLY","end":""},"billingPeriodEnd":"2026-08-06T12:00:00Z"}}"#;
+    let parsed_grok = grok::parse_billing_json(grok_raw).unwrap();
+    assert_eq!(parsed_grok.windows[0].resets_at.as_deref(), Some("2026-08-06T12:00:00Z"));
+
+    let ms_str = snapshot::parse_timestamp_value(&serde_json::json!("1780000000000"), true, false);
+    assert!(ms_str.is_some());
+    let nan_win = snapshot::percent_window(WindowKind::Weekly, "Week", Some(f64::NAN), None);
+    assert!(nan_win.used.is_finite() && nan_win.used_percent.is_none());
 }

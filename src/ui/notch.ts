@@ -91,6 +91,12 @@ export function mountNotch(
         if (b.hidden !== hidden) b.hidden = hidden;
         const s = snaps.find(v => v.provider_id === id);
         if (!s) {
+          if (b.className !== "notch-cell level-na") b.className = "notch-cell level-na";
+          if (pct.textContent !== "—") pct.textContent = "—";
+          if (fill.style.strokeDasharray !== "0 100") fill.style.strokeDasharray = "0 100";
+          if (fill.getAttribute("visibility") !== "hidden") fill.setAttribute("visibility", "hidden");
+          if (!status.hidden) status.hidden = true;
+          if (status.title !== "") status.title = "";
           const label = `${id}: waiting for usage`;
           if (b.getAttribute("aria-label") !== label) b.setAttribute("aria-label", label);
           continue;
